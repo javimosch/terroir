@@ -30,3 +30,34 @@ Entropy of the LOCO-I (MED) prediction residuals of the heightfield, as MiB for 
 
 ## Not measured
 Real (not synthetic) terrain entropy; erosion realism; priority-flood with sea level and lakes; multi-core flood (it is sequential); machin on another CPU.
+
+## Real terrain (NASA SRTM 1 arc-second, public domain; measurement only, never shipped)
+Four 50 km windows resampled to a metric 32 m grid (1562²): `alps` (N46E007, 24 deg mean slope, 3.2 km relief), `hills` (Auvergne, 9 deg), `plain` (Beauce, 1.9 deg, 184 m relief) and `canyon` (Grand Canyon, 18 deg).
+Whole-world MiB at 0.5 m vertical precision (raw 16-bit: 4.65 MiB at 32 m):
+
+| | MED bound | 2nd-order predictor bound | xz on MED residuals | interpolating pyramid |
+|---|---|---|---|---|
+| alps | 1.66 | 1.38 | 1.63 | 1.42 |
+| hills | 1.16 | 0.96 | 1.16 | 1.03 |
+| plain | 0.71 | 0.67 | 0.77 | 0.68 |
+| canyon | 1.53 | 1.38 | 1.49 | 1.43 |
+
+- The machin and Python MED entropies agree exactly (5.714 bits/cell on alps), so both measurements are checked against each other.
+- Real terrain at 32 m costs about what the synthetic one did (1.5 MiB). The plain is much cheaper, but its entropy is mostly SRTM sensor noise, which a generated world does not have.
+- Bits per cell grow by about 1.0 for each doubling of the cell size from 32 to 128 m on rugged terrain (alps 5.71, 6.73, 7.74): a halving gains about 1 bit and costs 4x the cells.
+- Plain `xz` or `bzip2` on predictor residuals lands at or below the order-0 entropy bound, so no custom entropy coder is needed to reach these sizes.
+- A 2nd-order predictor beats MED by 5-17% on rugged terrain. An interpolating pyramid (even rows and columns known, odd ones predicted from decoded neighbours) is within 3-8% of the best and gives level-of-detail tiles for free.
+
+Extrapolation of the pyramid size to finer cells (MiB, 50 km, 0.5 m precision; range = 1.0 bit gained per halving (measured) to 0.7 (if finer detail is rougher)). SRTM stops at 30 m, so 16 and 8 m are not measured:
+
+| terrain | 32 m measured | 16 m | 8 m |
+|---|---|---|---|
+| alps | 1.42 | 4.5-4.9 | 13.4-16.2 |
+| hills | 1.03 | 3.0-3.3 | 7.2-10.0 |
+| plain | 0.68 | 1.5-1.9 | 1.5-4.3 |
+| canyon | 1.43 | 4.5-4.9 | 13.5-16.3 |
+
+## Conclusions
+- Storing 8 m terrain costs about 13-16 MiB on alpine terrain (3-10 on hills), most of the budget, and real fine detail may be rougher. Keep the decision: **store 16 m (3-5 MiB on rugged terrain) or 32 m (about 1-1.5 MiB) and synthesise detail to 8 m**.
+- Use the interpolating pyramid (it matches a streamed tile pyramid), a 2nd-order predictor for the residuals, and xz or zstd as the outer codec.
+- 0.5 m vertical precision is finer than SRTM's own error; 1 m would save about 1 bit per cell if gameplay allows it.

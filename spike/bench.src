@@ -301,6 +301,22 @@ func main() {
         println("noise n=" + str(n) + " cells=" + str(m) + " workers=" + str(w) + " ms=" + str(ms(t)) + " height " + str(lo) + ".." + str(hi) + " mean " + str(mean))
         return
     }
+    if a[1] == "entropy-file" {
+        // a real heightfield: raw little-endian float32, N x N
+        got := read_file_raw(a[3], h, m * 4)
+        if got != m * 4 {
+            eprintln("expected " + str(m * 4) + " bytes in " + a[3] + ", read " + str(got))
+            exit(2)
+        }
+        lo, hi, mean := stats(h, n)
+        println("file " + a[3] + " n=" + str(n) + " height " + str(lo) + ".." + str(hi) + " mean " + str(mean))
+        for _, q := range []float{1.0, 0.5, 0.25} {
+            t = mono_ns()
+            b := entropy(h, n, q)
+            println("entropy q=" + str(q) + " m: " + str(b) + " bits/cell -> " + str(b * float(m) / 8.0 / 1048576.0) + " MiB (raw 16-bit " + str(float(m) * 2.0 / 1048576.0) + " MiB)")
+        }
+        return
+    }
     gen_terrain(h, n, dx / 1000.0, 7, 8)
     println("terrain n=" + str(n) + " dx=" + str(dx) + "m generated in ms=" + str(ms(t)))
     if a[1] == "entropy" {
