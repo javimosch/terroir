@@ -1,0 +1,348 @@
+// terroir spike: how fast is machin on a 50 km world? Terrain noise, priority-flood, flow accumulation, stream-power erosion, entropy.
+// usage: bench noise N W | flood N | erode N ITERS | entropy N     (N = cells per side: 1563 = 32 m, 3125 = 16 m, 6250 = 8 m)
+
+func ms(t0) (d) { d = (mono_ns() - t0) / 1000000 }
+
+// ---------- deterministic noise: integer hash, only + - * / and floor ----------
+func hash2(ix, iy, s) (u) {
+    h := (ix * 73856093 + iy * 19349663 + s * 2654435) % 2147483629
+    if h < 0 { h = h + 2147483629 }
+    h = (h * 48271 + 12345) % 2147483647
+    h = (h * 16807) % 2147483647
+    u = float(h) / 2147483647.0
+}
+
+func vnoise2(x, y, s) (v) {
+    fx := floor(x)
+    fy := floor(y)
+    ix := int(fx) + 4000
+    iy := int(fy) + 4000
+    tx := x - fx
+    ty := y - fy
+    tx = tx * tx * (3.0 - 2.0 * tx)
+    ty = ty * ty * (3.0 - 2.0 * ty)
+    a := hash2(ix, iy, s) + (hash2(ix + 1, iy, s) - hash2(ix, iy, s)) * tx
+    b := hash2(ix, iy + 1, s) + (hash2(ix + 1, iy + 1, s) - hash2(ix, iy + 1, s)) * tx
+    v = a + (b - a) * ty
+}
+
+// ridged multifractal, x and y in km; about 0..2600 m
+func terrain(x, y, s) (h) {
+    h = 0.0
+    amp := 1.0
+    fr := 0.11
+    w := 1.0
+    o := 0
+    for o < 7 {
+        n := 1.0 - abs(2.0 * vnoise2(x * fr, y * fr, s + o * 31) - 1.0)
+        n = n * n * w
+        h = h + n * amp
+        w = clampf(n * 1.6, 0.0, 1.0)
+        amp = amp * 0.5
+        fr = fr * 2.03
+        o = o + 1
+    }
+    h = h * 1500.0
+}
+
+func clampf(v, lo, hi) (r) {
+    r = v
+    if r < lo { r = lo }
+    if r > hi { r = hi }
+}
+
+func fill_rows(h, n, y0, y1, dx, s, done) {
+    y := y0
+    for y < y1 {
+        x := 0
+        for x < n {
+            poke_f32(h, (y * n + x) * 4, terrain(float(x) * dx, float(y) * dx, s))
+            x = x + 1
+        }
+        y = y + 1
+    }
+    done <- 1
+}
+
+func gen_terrain(h, n, dx, s, w) {
+    done := make(chan int)
+    k := 0
+    for k < w {
+        go fill_rows(h, n, n * k / w, n * (k + 1) / w, dx, s, done)
+        k = k + 1
+    }
+    k = 0
+    for k < w {
+        r := <-done
+        k = k + 1
+    }
+}
+
+// ---------- binary min-heap on (key f32, cell i32), in raw memory ----------
+func hp_new(cap) (hp) {
+    hp = alloc(8 + cap * 8)
+    poke_i64(hp, 0, 0)
+}
+
+func hp_push(hp, key, cell) {
+    n := peek_i64(hp, 0)
+    i := n
+    poke_i64(hp, 0, n + 1)
+    for i > 0 {
+        p := (i - 1) / 2
+        pk := peek_f32(hp, 8 + p * 8)
+        if pk <= key { break }
+        poke_f32(hp, 8 + i * 8, pk)
+        poke_i32(hp, 12 + i * 8, peek_i32(hp, 12 + p * 8))
+        i = p
+    }
+    poke_f32(hp, 8 + i * 8, key)
+    poke_i32(hp, 12 + i * 8, cell)
+}
+
+// returns the cell with the smallest key, and that key
+func hp_pop(hp) (cell, key) {
+    n := peek_i64(hp, 0) - 1
+    poke_i64(hp, 0, n)
+    cell = peek_i32(hp, 12)
+    key = peek_f32(hp, 8)
+    if n == 0 { return }
+    lk := peek_f32(hp, 8 + n * 8)
+    lc := peek_i32(hp, 12 + n * 8)
+    i := 0
+    for true {
+        c := i * 2 + 1
+        if c >= n { break }
+        ck := peek_f32(hp, 8 + c * 8)
+        if c + 1 < n {
+            rk := peek_f32(hp, 8 + (c + 1) * 8)
+            if rk < ck {
+                c = c + 1
+                ck = rk
+            }
+        }
+        if lk <= ck { break }
+        poke_f32(hp, 8 + i * 8, ck)
+        poke_i32(hp, 12 + i * 8, peek_i32(hp, 12 + c * 8))
+        i = c
+    }
+    poke_f32(hp, 8 + i * 8, lk)
+    poke_i32(hp, 12 + i * 8, lc)
+}
+
+// ---------- priority-flood with epsilon (Barnes 2014): fills pits, gives the receiver of every cell and a topological order ----------
+// h is filled in place; recv[c] = the cell c drains into (itself on the border); order[k] lists cells from the border inwards (receivers first)
+func flood(h, n, recv, order, seen) {
+    hp := hp_new(n * n)
+    eps := 0.0005
+    i := 0
+    for i < n {
+        a := i
+        b := (n - 1) * n + i
+        c := i * n
+        d := i * n + n - 1
+        for _, cell := range []int{a, b, c, d} {
+            if peek_u8(seen, cell) == 0 {
+                poke_u8(seen, cell, 1)
+                poke_i32(recv, cell * 4, cell)
+                hp_push(hp, peek_f32(h, cell * 4), cell)
+            }
+        }
+        i = i + 1
+    }
+    k := 0
+    dxs := []int{1, 0 - 1, 0, 0, 1, 1, 0 - 1, 0 - 1}
+    dys := []int{0, 0, 1, 0 - 1, 1, 0 - 1, 1, 0 - 1}
+    for peek_i64(hp, 0) > 0 {
+        c, key := hp_pop(hp)
+        poke_i32(order, k * 4, c)
+        k = k + 1
+        cx := c % n
+        cy := c / n
+        d := 0
+        for d < 8 {
+            nx := cx + dxs[d]
+            ny := cy + dys[d]
+            if nx >= 0 && nx < n && ny >= 0 && ny < n {
+                nb := ny * n + nx
+                if peek_u8(seen, nb) == 0 {
+                    poke_u8(seen, nb, 1)
+                    hv := peek_f32(h, nb * 4)
+                    if hv < key + eps {
+                        hv = key + eps
+                        poke_f32(h, nb * 4, hv)
+                    }
+                    poke_i32(recv, nb * 4, c)
+                    hp_push(hp, hv, nb)
+                }
+            }
+            d = d + 1
+        }
+    }
+    free(hp)
+}
+
+// drainage area in cells: donors before receivers = the order backwards
+func accumulate(acc, n, recv, order) {
+    m := n * n
+    i := 0
+    for i < m {
+        poke_f32(acc, i * 4, 1.0)
+        i = i + 1
+    }
+    k := m - 1
+    for k >= 0 {
+        c := peek_i32(order, k * 4)
+        r := peek_i32(recv, c * 4)
+        if r != c { poke_f32(acc, r * 4, peek_f32(acc, r * 4) + peek_f32(acc, c * 4)) }
+        k = k - 1
+    }
+}
+
+// one implicit stream-power step (Braun and Willett): h = (h + U dt + f h_recv) / (1 + f), f = K dt sqrt(A) / length; receivers first
+func erode(h, n, recv, order, acc, dx, kk, dt, uplift) {
+    m := n * n
+    k := 0
+    for k < m {
+        c := peek_i32(order, k * 4)
+        r := peek_i32(recv, c * 4)
+        if r != c {
+            rx := c % n - r % n
+            len := dx
+            if rx != 0 && c / n != r / n { len = dx * 1.41421356 }
+            f := kk * dt * sqrt(peek_f32(acc, c * 4) * dx * dx) / len
+            hv := peek_f32(h, c * 4) + uplift * dt
+            poke_f32(h, c * 4, (hv + f * peek_f32(h, r * 4)) / (1.0 + f))
+        }
+        k = k + 1
+    }
+}
+
+func stats(h, n) (lo, hi, mean) {
+    m := n * n
+    lo = 1000000.0
+    hi = 0.0 - 1000000.0
+    s := 0.0
+    i := 0
+    for i < m {
+        v := peek_f32(h, i * 4)
+        if v < lo { lo = v }
+        if v > hi { hi = v }
+        s = s + v
+        i = i + 1
+    }
+    mean = s / float(m)
+}
+
+// Shannon entropy of the residuals of the LOCO-I (MED) predictor on a heightfield quantised to q metres, in bits per cell
+func entropy(h, n, q) (bits) {
+    cnt := alloc(65536 * 8)
+    m := n * n
+    inv := 1.0 / q
+    y := 0
+    for y < n {
+        x := 0
+        for x < n {
+            v := int(peek_f32(h, (y * n + x) * 4) * inv)
+            a := 0
+            b := 0
+            c := 0
+            if x > 0 { a = int(peek_f32(h, (y * n + x - 1) * 4) * inv) }
+            if y > 0 { b = int(peek_f32(h, ((y - 1) * n + x) * 4) * inv) }
+            if x > 0 && y > 0 { c = int(peek_f32(h, ((y - 1) * n + x - 1) * 4) * inv) }
+            if x == 0 && y > 0 { a = b }
+            if y == 0 && x > 0 { b = a }
+            p := a + b - c
+            mx := a
+            mn := b
+            if b > a {
+                mx = b
+                mn = a
+            }
+            if c >= mx { p = mn } else if c <= mn { p = mx }
+            r := v - p + 32768
+            if r < 0 { r = 0 }
+            if r > 65535 { r = 65535 }
+            poke_i64(cnt, r * 8, peek_i64(cnt, r * 8) + 1)
+            x = x + 1
+        }
+        y = y + 1
+    }
+    e := 0.0
+    i := 0
+    for i < 65536 {
+        c := peek_i64(cnt, i * 8)
+        if c > 0 {
+            pr := float(c) / float(m)
+            e = e - pr * log(pr) / log(2.0)
+        }
+        i = i + 1
+    }
+    free(cnt)
+    bits = e
+}
+
+func main() {
+    a := args()
+    if len(a) < 3 {
+        eprintln("usage: bench noise N W | flood N | erode N ITERS | entropy N")
+        exit(2)
+    }
+    n := parse_int(a[2])
+    dx := 50000.0 / float(n)
+    m := n * n
+    h := alloc(m * 4)
+    t := mono_ns()
+    if a[1] == "noise" {
+        w := 1
+        if len(a) > 3 { w = parse_int(a[3]) }
+        gen_terrain(h, n, dx / 1000.0, 7, w)
+        lo, hi, mean := stats(h, n)
+        println("noise n=" + str(n) + " cells=" + str(m) + " workers=" + str(w) + " ms=" + str(ms(t)) + " height " + str(lo) + ".." + str(hi) + " mean " + str(mean))
+        return
+    }
+    gen_terrain(h, n, dx / 1000.0, 7, 8)
+    println("terrain n=" + str(n) + " dx=" + str(dx) + "m generated in ms=" + str(ms(t)))
+    if a[1] == "entropy" {
+        qs := []float{1.0, 0.5, 0.25}
+        for _, q := range qs {
+            t = mono_ns()
+            b := entropy(h, n, q)
+            println("entropy q=" + str(q) + " m: " + str(b) + " bits/cell -> " + str(b * float(m) / 8.0 / 1048576.0) + " MiB (raw 16-bit " + str(float(m) * 2.0 / 1048576.0) + " MiB) ms=" + str(ms(t)))
+        }
+        return
+    }
+    recv := alloc(m * 4)
+    order := alloc(m * 4)
+    seen := alloc(m)
+    acc := alloc(m * 4)
+    iters := 1
+    if a[1] == "erode" && len(a) > 3 { iters = parse_int(a[3]) }
+    it := 0
+    for it < iters {
+        t = mono_ns()
+        i := 0
+        for i < m {
+            poke_u8(seen, i, 0)
+            i = i + 1
+        }
+        flood(h, n, recv, order, seen)
+        t1 := ms(t)
+        t = mono_ns()
+        accumulate(acc, n, recv, order)
+        t2 := ms(t)
+        t = mono_ns()
+        if a[1] == "erode" { erode(h, n, recv, order, acc, dx, 0.00005, 1000.0, 0.0005) }
+        t3 := ms(t)
+        mxa := 0.0
+        j := 0
+        for j < m {
+            v := peek_f32(acc, j * 4)
+            if v > mxa { mxa = v }
+            j = j + 1
+        }
+        lo, hi, mean := stats(h, n)
+        println("iter " + str(it) + " flood_ms=" + str(t1) + " accumulate_ms=" + str(t2) + " erode_ms=" + str(t3) + " max_drainage_cells=" + str(mxa) + " height " + str(lo) + ".." + str(hi) + " mean " + str(mean))
+        it = it + 1
+    }
+}
