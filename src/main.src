@@ -42,7 +42,7 @@ func die(code, msg) {
     exit(code)
 }
 
-func version() (s) { s = "0.5.0" }
+func version() (s) { s = "0.6.0" }
 
 func guide_lines() (t) {
     t = []string{}
@@ -50,6 +50,7 @@ func guide_lines() (t) {
     t = append(t, "    make a world: terrain eroded by its own rivers, a river network, statistics; writes DIR/world.json, layers/, vectors/")
     t = append(t, "terroir look DIR [--layer height|landcover|temp|precip|trees] [--out FILE.png]   a top-down preview")
     t = append(t, "terroir stats DIR                    slope, hypsometry, drainage and Hack's law, to compare with real landscapes")
+    t = append(t, "terroir export DIR --out OUT [--tile CELLS]   generic files for any engine: tiled 16-bit PNG heightmaps (shared edges), PNG masks, GeoJSON")
     t = append(t, "terroir archetypes | guide [--human] | help-json | version")
     t = append(t, "terroir telemetry [--off|--on] | update [--check] | install [--prefix DIR] | uninstall")
     t = append(t, "climates (--climate): temperate, boreal, mediterranean, continental, arid, tropical; --wind W|E|N|S is where the prevailing wind comes from")
@@ -91,7 +92,7 @@ func guide(human) {
 func help_json() {
     j := "{\"ok\":true,\"tool\":\"terroir\",\"version\":" + json(version()) + ",\"output\":\"json\",\"commands\":{"
     j = j + "\"gen\":{\"args\":[],\"flags\":[\"--archetype A\",\"--seed N\",\"--size KM\",\"--cell M\",\"--relief M\",\"--iterations N\",\"--river-km2 X\",\"--erosion K\",\"--diffusion K\",\"--passes N\",\"--rolling X\",\"--jitter X\",\"--talus G\",\"--thermal N\",\"--massif R\",\"--shape P\",\"--climate PRESET\",\"--wind W|E|N|S\",\"--settlements D\",\"--name NAME\",\"--out DIR\",\"--look\"],\"auth\":false},"
-    j = j + "\"look\":{\"args\":[\"DIR\"],\"flags\":[\"--layer L\",\"--out FILE.png\"],\"auth\":false},\"stats\":{\"args\":[\"DIR\"],\"auth\":false},\"archetypes\":{\"args\":[],\"auth\":false},"
+    j = j + "\"look\":{\"args\":[\"DIR\"],\"flags\":[\"--layer L\",\"--out FILE.png\"],\"auth\":false},\"stats\":{\"args\":[\"DIR\"],\"auth\":false},\"export\":{\"args\":[\"DIR\"],\"flags\":[\"--out OUT\",\"--tile CELLS\"],\"auth\":false},\"archetypes\":{\"args\":[],\"auth\":false},"
     j = j + "\"guide\":{\"args\":[],\"flags\":[\"--human\"],\"auth\":false},\"help-json\":{\"args\":[],\"auth\":false},\"version\":{\"args\":[],\"auth\":false},"
     j = j + "\"telemetry\":{\"args\":[],\"flags\":[\"--off\",\"--on\"],\"auth\":false},\"update\":{\"args\":[],\"flags\":[\"--check\",\"--force\"],\"auth\":false},"
     j = j + "\"install\":{\"args\":[],\"flags\":[\"--prefix DIR\"],\"auth\":false},\"uninstall\":{\"args\":[],\"flags\":[\"--prefix DIR\"],\"auth\":false}},"
@@ -549,5 +550,6 @@ func main() {
     if a[1] == "look" { cmd_look(a) return }
     if a[1] == "stats" { cmd_stats(a) return }
     if a[1] == "measure" { cmd_measure(a) return }
+    if a[1] == "export" { cmd_export(a) return }
     die(80, "unknown command " + a[1])
 }

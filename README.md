@@ -2,7 +2,7 @@
 
 Worlds for RTS games, from the simulation's point of view. A seeded 50 x 50 km landscape as data (heights in metres, river network, lakes, climate, land cover and tree cover, settlements, roads and bridges), with no pictures, so any engine decides how to draw it. One small native binary, written in machin. Same seed, same bytes.
 
-**Early (0.5, local).** Terrain, rivers, lakes, climate, land cover, tree cover, settlements, roads and bridges. Plus per-cell nav flags and a candidates file (chokepoints, airfields, resources, start sites) that a game can choose from. Plus building lots (a street grid and lots with a programme and floors per settlement). Not yet: organic city layouts, generic export formats (tiled 16-bit PNG heightmaps, GeoJSON), more fitted archetypes. Not released. See [docs/REALISM.md](docs/REALISM.md) for how it compares with real landscapes, and where it does not.
+**Early (0.5, local).** Terrain, rivers, lakes, climate, land cover, tree cover, settlements, roads and bridges. Plus per-cell nav flags and a candidates file (chokepoints, airfields, resources, start sites) that a game can choose from. Plus building lots (a street grid and lots with a programme and floors per settlement). `terroir export` writes generic files any engine can read (tiled 16-bit PNG heightmaps with shared edges, PNG masks, GeoJSON). Not yet: organic city layouts, more fitted archetypes. Not released. See [docs/REALISM.md](docs/REALISM.md) for how it compares with real landscapes, and where it does not.
 
 ![Highlands, 50 km](docs/highlands-50km.jpg)
 
@@ -15,6 +15,7 @@ Worlds for RTS games, from the simulation's point of view. A seeded 50 x 50 km l
 ./terroir look w --layer landcover                      # or temp, precip, trees
 ./terroir gen --settlements dense --out w2                    # sparse | normal | dense
 ./terroir stats w                                       # slope, hypsometry, drainage density, Hack's law
+./terroir export w --out w_files                        # tiled PNG16 heightmaps, PNG masks, GeoJSON
 ./terroir guide                                         # JSON, for agents
 ```
 

@@ -1,0 +1,158 @@
+// exp: generic interchange. Tiled 16-bit PNG heightmaps whose neighbouring tiles share an edge row and column bit for bit, 8-bit PNG masks for the other layers,
+// and GeoJSON for the vectors. Nothing engine-specific: any tool that reads a PNG or GeoJSON can read a terroir world.
+
+type RiverGJ struct {
+    order int
+    pts [][]float
+}
+
+type RiverGJList struct {
+    rivers []RiverGJ
+}
+
+type RoadGJ struct {
+    class string
+    w float
+    pts [][]float
+}
+
+type RoadGJList struct {
+    roads []RoadGJ
+}
+
+type BridgeGJ struct {
+    x float
+    y float
+    heading float
+    span float
+    class string
+    w float
+}
+
+type BridgeGJList struct {
+    bridges []BridgeGJ
+}
+
+// north-up metres from the south-west corner: GeoJSON tools expect y to grow northward
+func gj_pt(x, y, size) (s) { s = "[" + fmt0(x) + "," + fmt0(size - y) + "]" }
+
+func gj_line(pts, size) (s) {
+    parts := []string{}
+    for _, p := range pts {
+        if len(p) >= 2 { parts = append(parts, "[" + fmt0(p[0]) + "," + fmt0(size - p[1]) + "," + fmt0(p[2]) + "]") }
+    }
+    s = "[" + join(parts, ",") + "]"
+}
+
+func export_masks(dir, w, out) (list) {
+    list = []string{}
+    n := w.n
+    names := []string{"landcover", "nav", "lakes"}
+    k := 0
+    for k < 3 {
+        p := load_u8(dir + "/layers/" + names[k] + ".u8.z", n * n)
+        if p != 0 {
+            if write_png_gray(out + "/" + names[k] + ".png", p, n, n, 8) == 1 { list = append(list, "{\"file\":\"" + names[k] + ".png\",\"layer\":\"" + names[k] + "\",\"cells\":" + str(n) + ",\"cell_m\":" + str(w.cell_m) + "}") }
+        }
+        k = k + 1
+    }
+    n2 := n / 2
+    n4 := n / 4
+    tn := []string{"tree_conifer", "tree_broadleaf"}
+    k = 0
+    for k < 2 {
+        p := load_u8(dir + "/layers/" + tn[k] + ".u8.z", n2 * n2)
+        if p != 0 {
+            if write_png_gray(out + "/" + tn[k] + ".png", p, n2, n2, 8) == 1 { list = append(list, "{\"file\":\"" + tn[k] + ".png\",\"layer\":\"" + tn[k] + "\",\"cells\":" + str(n2) + ",\"cell_m\":" + str(w.cell_m * 2.0) + "}") }
+        }
+        k = k + 1
+    }
+    cn := []string{"climate_temp", "climate_precip", "roads"}
+    k = 0
+    for k < 3 {
+        p := load_u8(dir + "/layers/" + cn[k] + ".u8.z", n4 * n4)
+        if p != 0 {
+            if write_png_gray(out + "/" + cn[k] + ".png", p, n4, n4, 8) == 1 { list = append(list, "{\"file\":\"" + cn[k] + ".png\",\"layer\":\"" + cn[k] + "\",\"cells\":" + str(n4) + ",\"cell_m\":" + str(w.cell_m * 4.0) + "}") }
+        }
+        k = k + 1
+    }
+}
+
+func cmd_export(a) {
+    if len(a) < 3 { die(80, "usage: terroir export DIR --out OUT [--tile CELLS]") }
+    dir := a[2]
+    out := ""
+    tile := 513
+    i := 3
+    for i < len(a) {
+        if i + 1 >= len(a) { die(80, a[i] + " needs a value") }
+        if a[i] == "--out" { out = a[i + 1] } else if a[i] == "--tile" { tile = parse_int(a[i + 1]) } else { die(80, "unexpected argument " + a[i]) }
+        i = i + 2
+    }
+    if len(out) == 0 { die(80, "--out OUT is required") }
+    if tile < 33 || tile > 4097 { die(85, "--tile is 33..4097 cells (513 or 1025 suit most engines: a power of two plus one)") }
+    w, h := load_world(dir)
+    n := w.n
+    size := w.size_m
+    mkdir_all(out + "/heightmaps")
+    mkdir_all(out + "/masks")
+    mkdir_all(out + "/geojson")
+    // the stored u16 values, untouched: the PNGs are lossless copies
+    raw := zlib_decompress(read_file_bytes(dir + "/layers/height.u16.z"))
+    if len(raw) != n * n * 2 { die(92, "cannot read " + dir + "/layers/height.u16.z") }
+    src := alloc(n * n * 2)
+    poke_bytes(src, 0, raw)
+    step := tile - 1
+    nt := (n - 1 + step - 1) / step
+    buf := alloc(tile * tile * 2)
+    ty := 0
+    tiles := []string{}
+    for ty < nt {
+        tx := 0
+        for tx < nt {
+            yy := 0
+            for yy < tile {
+                sy := ty * step + yy
+                if sy > n - 1 { sy = n - 1 }
+                xx := 0
+                for xx < tile {
+                    sx := tx * step + xx
+                    if sx > n - 1 { sx = n - 1 }
+                    poke_u16(buf, (yy * tile + xx) * 2, peek_u16(src, (sy * n + sx) * 2))
+                    xx = xx + 1
+                }
+                yy = yy + 1
+            }
+            fn := "height_" + str(ty) + "_" + str(tx) + ".png"
+            if write_png_gray(out + "/heightmaps/" + fn, buf, tile, tile, 16) == 0 { die(91, "cannot write " + out + "/heightmaps/" + fn) }
+            tiles = append(tiles, "{\"file\":\"heightmaps/" + fn + "\",\"row\":" + str(ty) + ",\"col\":" + str(tx) + ",\"first_cell\":[" + str(tx * step) + "," + str(ty * step) + "]}")
+            tx = tx + 1
+        }
+        ty = ty + 1
+    }
+    masks := export_masks(dir, w, out + "/masks")
+    // GeoJSON
+    rj := parse(read_file(dir + "/vectors/rivers.json"), RiverGJList{})
+    rf := []string{}
+    for _, rv := range rj.rivers { rf = append(rf, "{\"type\":\"Feature\",\"properties\":{\"order\":" + str(rv.order) + ",\"width_m\":" + fmt0(rv.pts[len(rv.pts) / 2][3]) + "},\"geometry\":{\"type\":\"LineString\",\"coordinates\":" + gj_line(rv.pts, size) + "}}") }
+    if write_file(out + "/geojson/rivers.geojson", "{\"type\":\"FeatureCollection\",\"features\":[" + join(rf, ",") + "]}") < 0 { die(91, "cannot write rivers.geojson") }
+    dj := parse(read_file(dir + "/vectors/roads.json"), RoadGJList{})
+    df := []string{}
+    for _, rd := range dj.roads { df = append(df, "{\"type\":\"Feature\",\"properties\":{\"class\":" + json(rd.class) + ",\"width_m\":" + fmt0(rd.w) + "},\"geometry\":{\"type\":\"LineString\",\"coordinates\":" + gj_line(rd.pts, size) + "}}") }
+    if write_file(out + "/geojson/roads.geojson", "{\"type\":\"FeatureCollection\",\"features\":[" + join(df, ",") + "]}") < 0 { die(91, "cannot write roads.geojson") }
+    sj := parse(read_file(dir + "/vectors/settlements.json"), SettleList{})
+    sf := []string{}
+    for _, st := range sj.settlements { sf = append(sf, "{\"type\":\"Feature\",\"properties\":{\"name\":" + json(st.name) + ",\"kind\":" + json(st.kind) + ",\"population\":" + str(st.pop) + ",\"radius_m\":" + fmt0(st.r) + "},\"geometry\":{\"type\":\"Point\",\"coordinates\":" + gj_pt(st.x, st.y, size) + "}}") }
+    if write_file(out + "/geojson/settlements.geojson", "{\"type\":\"FeatureCollection\",\"features\":[" + join(sf, ",") + "]}") < 0 { die(91, "cannot write settlements.geojson") }
+    bj := parse(read_file(dir + "/vectors/bridges.json"), BridgeGJList{})
+    bf := []string{}
+    for _, b := range bj.bridges { bf = append(bf, "{\"type\":\"Feature\",\"properties\":{\"class\":" + json(b.class) + ",\"span_m\":" + fmt0(b.span) + ",\"heading_deg\":" + fmt0(b.heading) + ",\"width_m\":" + fmt0(b.w) + "},\"geometry\":{\"type\":\"Point\",\"coordinates\":" + gj_pt(b.x, b.y, size) + "}}") }
+    if write_file(out + "/geojson/bridges.geojson", "{\"type\":\"FeatureCollection\",\"features\":[" + join(bf, ",") + "]}") < 0 { die(91, "cannot write bridges.geojson") }
+    man := "{\"format\":\"terroir-export-0\",\"source\":" + json(w.name) + ",\"generator\":\"terroir " + version() + "\",\"size_m\":" + str(size) + ",\"cell_m\":" + str(w.cell_m) + ",\"cells\":" + str(n) + ","
+    man = man + "\"heightmaps\":{\"bits\":16,\"tile_cells\":" + str(tile) + ",\"overlap_cells\":1,\"tile_rows\":" + str(nt) + ",\"tile_cols\":" + str(nt) + ",\"metres_at_0\":" + str(w.h_min) + ",\"metres_at_65535\":" + str(w.h_max) + ",\"sea_level_m\":" + str(w.sea) + ",\"note\":\"neighbouring tiles share an edge row and column, bit for bit; tiles past the edge of the world repeat the last row and column; each value is for the centre of its cell\",\"tiles\":[" + join(tiles, ",") + "]},"
+    man = man + "\"masks\":[" + join(masks, ",") + "],\"geojson\":[\"geojson/rivers.geojson\",\"geojson/roads.geojson\",\"geojson/settlements.geojson\",\"geojson/bridges.geojson\"],"
+    man = man + "\"coordinates\":{\"geojson\":\"metres east and NORTH of the south-west corner (y flipped from terroir-0, where y grows southward); no geographic projection\",\"images\":\"row 0 is the northernmost row\"}}"
+    if write_file(out + "/export.json", man) < 0 { die(91, "cannot write export.json") }
+    println("{\"ok\":true,\"data\":{\"out\":" + json(out) + ",\"heightmap_tiles\":" + str(nt * nt) + ",\"tile_cells\":" + str(tile) + ",\"masks\":" + str(len(masks)) + ",\"geojson_files\":4}}")
+    tel_report(0)
+}

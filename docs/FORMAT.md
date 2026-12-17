@@ -33,7 +33,7 @@ Rivers are polylines from a head or a confluence to the next confluence or the o
 ## What is planned (not built)
 soil, tree stands for gameplay, organic street layouts and avenues in cities, a better balanced start search, world edits (craters, ruins);
 the compact tile pyramid (interpolating pyramid with a 2nd-order predictor, 16 m stored and 8 m detail synthesised: spike/RESULTS.md);
-generic interchange exports so any engine can read a world without knowing terroir: tiled 16-bit PNG heightmaps, PNG masks for land and tree cover, GeoJSON for rivers, roads and settlements.
+
 
 ## Conventions an importer needs
 - **Coordinates:** metres, x east, y south, from the north-west corner of the world; the world is `n * cell_m` on a side (`size_m` in world.json). Lots and streets in `lots.json` are in **decimetres** (divide by 10).
@@ -45,6 +45,14 @@ generic interchange exports so any engine can read a world without knowing terro
 - **Nav flags** (`nav`, bit field): 1 foot, 2 wheels, 4 tracks, 8 buildable, 16 forest cover, 32 ford. A ford cell also has foot. Flags come from slope and land cover only, not from roads or buildings.
 - **Rivers:** polylines from a head or a confluence to the next confluence or the outlet; `order` is the Strahler order; the fourth value of a point is the river width in metres there; the z of a point is the river surface height.
 - **Determinism:** the same seed, options and version give the same bytes. A different version may give a different world (the fitted defaults change): record the version (`world.json` has `generator`).
+
+## Generic export (`terroir export DIR --out OUT [--tile CELLS]`)
+For tools that do not want to learn `terroir-0`. Nothing in it is specific to an engine or a game.
+- `heightmaps/height_<row>_<col>.png`: 16-bit greyscale tiles of `--tile` cells (default 513: a power of two plus one, which most terrain systems expect). **Neighbouring tiles share an edge row and column bit for bit** (the tiles step by tile-1 cells),
+  and the values are the stored heights untouched (lossless): metres = `metres_at_0 + v / 65535 * (metres_at_65535 - metres_at_0)` from `export.json`. Tiles past the world's edge repeat the last row and column.
+- `masks/*.png`: 8-bit greyscale, whole-world: `landcover`, `nav`, `lakes` (n x n), `tree_conifer`, `tree_broadleaf` (n/2), `climate_temp`, `climate_precip`, `roads` (n/4); the values are those of the matching `.u8.z` layer.
+- `geojson/*.geojson`: `rivers`, `roads` (LineStrings with z), `settlements`, `bridges` (Points), in metres east and **north** of the south-west corner (y flipped from `terroir-0`, so GIS tools draw them the right way up), no geographic projection.
+- `export.json`: the tile layout, the height mapping, the cell sizes and the conventions.
 
 ## Who reads this format
 The format above is the contract. terroir does not adopt any one game's or engine's schema. A game that wants its own world format (tiles, zone files, region graphs) writes an importer on its own side that reads

@@ -102,6 +102,33 @@ import json
 L=json.load(open(\"w_dense/vectors/lots.json\"))[\"settlements\"]
 for e in L:
     if e[\"kind\"] in (\"town\",\"city\",\"village\") and e[\"lots\"]: assert any(l[6]==8 for l in e[\"lots\"]),(e[\"id\"],e[\"kind\"])"'
+# generic export
+"$B" export w_dense --out x_dense --tile 65 >o_export
+ok "export writes tiles, masks, geojson and a manifest" 'grep -q "\"ok\":true" o_export && [ -s x_dense/export.json ] && [ -s x_dense/geojson/rivers.geojson ] && [ -s x_dense/masks/landcover.png ] && ls x_dense/heightmaps/*.png >/dev/null'
+ok "heightmap tiles are 16-bit, share their edges bit for bit, and equal the stored heights" 'python3 -c "
+import struct,zlib,json,glob
+def rd(p):
+    b=open(p,\"rb\").read();assert b[:8]==bytes([137,80,78,71,13,10,26,10]);w,h,bd,ct=struct.unpack(\">IIBB\",b[16:26]);assert (bd,ct)==(16,0)
+    i=8;idat=b\"\"
+    while i<len(b):
+        L,=struct.unpack(\">I\",b[i:i+4]);t=b[i+4:i+8]
+        if t==b\"IDAT\":idat+=b[i+8:i+8+L]
+        i+=12+L
+    raw=zlib.decompress(idat);return w,h,[struct.unpack(\">%dH\"%w,raw[y*(w*2+1)+1:(y+1)*(w*2+1)]) for y in range(h)]
+m=json.load(open(\"x_dense/export.json\"));T=m[\"heightmaps\"];assert T[\"tile_cells\"]==65 and T[\"bits\"]==16
+w=json.load(open(\"w_dense/world.json\"));n=w[\"n\"];full=struct.unpack(\"<%dH\"%(n*n),zlib.decompress(open(\"w_dense/layers/height.u16.z\",\"rb\").read()))
+_,_,a=rd(\"x_dense/heightmaps/height_0_0.png\");_,_,b=rd(\"x_dense/heightmaps/height_0_1.png\");_,_,c=rd(\"x_dense/heightmaps/height_1_0.png\")
+assert all(a[y][-1]==b[y][0] for y in range(65)) and a[-1]==c[0]
+assert all(a[y][x]==full[y*n+x] for y in range(0,65,7) for x in range(0,65,7))
+assert T[\"metres_at_65535\"]>T[\"metres_at_0\"]"'
+ok "geojson is valid and north-up" 'python3 -c "
+import json
+w=json.load(open(\"w_dense/world.json\"));size=w[\"size_m\"]
+for f in (\"rivers\",\"roads\",\"settlements\",\"bridges\"):
+    d=json.load(open(\"x_dense/geojson/\"+f+\".geojson\"));assert d[\"type\"]==\"FeatureCollection\" and len(d[\"features\"])>=0
+s=json.load(open(\"w_dense/vectors/settlements.json\"))[\"settlements\"];g=json.load(open(\"x_dense/geojson/settlements.geojson\"))[\"features\"]
+assert len(s)==len(g) and abs(g[0][\"geometry\"][\"coordinates\"][1]-(size-s[0][\"y\"]))<0.2"'
+ok "export refuses a bad tile size and a missing world" '[ $(code export w_dense --out y --tile 8) = 85 ] && [ $(code export nothing --out y) = 92 ] && [ $(code export w_dense) = 80 ]'
 ok "dense has more settlements than sparse" 'python3 -c "
 import json
 def n(f):

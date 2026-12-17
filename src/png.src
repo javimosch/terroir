@@ -35,3 +35,35 @@ func write_png_rgb(path, rgb, w, h) (ok) {
     ok = 0
     if write_file_bytes(path, png) >= 0 { ok = 1 }
 }
+
+// a greyscale PNG, 8 or 16 bits per sample. data: w*h samples in raw memory, u8 or little-endian u16 (as peek_u8 / peek_u16 read them); written row 0 on top
+func write_png_gray(path, data, w, h, bits) (ok) {
+    bytes_per := bits / 8
+    stride := w * bytes_per + 1
+    raw := alloc(h * stride)
+    y := 0
+    for y < h {
+        poke_u8(raw, y * stride, 0)
+        x := 0
+        for x < w {
+            if bits == 16 {
+                v := peek_u16(data, (y * w + x) * 2)
+                poke_u8(raw, y * stride + 1 + x * 2, (v >> 8) & 255)
+                poke_u8(raw, y * stride + 2 + x * 2, v & 255)
+            } else {
+                poke_u8(raw, y * stride + 1 + x, peek_u8(data, y * w + x))
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    depth := "0800000000"
+    if bits == 16 { depth = "1000000000" }
+    head := bytes_concat(bytes_concat(be32(w), be32(h)), from_hex(depth))
+    png := bytes_concat(from_hex("89504e470d0a1a0a"), png_chunk("IHDR", head))
+    png = bytes_concat(png, png_chunk("IDAT", zlib_compress(ptr_bytes(raw, h * stride), 6)))
+    png = bytes_concat(png, png_chunk("IEND", bytes("")))
+    free(raw)
+    ok = 0
+    if write_file_bytes(path, png) >= 0 { ok = 1 }
+}
