@@ -10,34 +10,38 @@ only and are not part of this repository.
 | real: Auvergne hills (N45E003) | 8.5 / 20 | 0.30 | 0.48 | 4.0 | 0.59-0.65 |
 | real: Beauce plain (N48E001) | 1.7 / 4 | 0.44 | 0.38 | (flat: not meaningful) | 0.57-0.65 |
 | real: Grand Canyon (N36W113) | 18.4 / 54 | 0.50 | 0.52 | 2.5 | 0.57-0.73 |
-| terroir highlands before the fit (0.1.0), seed 7 | 7.6 / 19 | 0.26 | 0.58 | 2.5 | 0.57-0.59 |
-| **terroir highlands, fitted to the Alps window**, seed 7 | **24.1 / 46** | **0.24** | **0.60** | **2.2** | **0.58-0.60** |
+| terroir highlands before any fit (0.1.0), seed 7 | 7.6 / 19 | 0.26 | 0.58 | 2.5 | 0.57-0.59 |
+| **terroir highlands, fitted to the Alps window** (unseen seeds) | **24.0-25.1 / 47-48** | **0.33-0.36** | **0.55-0.56** | **2.7-3.8** | **0.54-0.56** |
 
 ## The fit (`tools/fit`, `tools/fits/highlands-alps.json`)
 `tools/fit ARCH REF.json` searches the realism knobs (relief, erosion strength, diffusion and its passes, rolling relief, jitter, talus angle, thermal passes) by running full 50 km worlds
 8 at a time and scoring them against a reference's statistics (mean and 95th percentile slope, hypsometric integral, drainage density, Hack's exponent, relief span, bifurcation ratio).
 The winner is then run on three seeds the search never saw. It takes about 30 minutes for 8 rounds of 16 worlds.
 
-Highlands against the Alps window, seed 7 / three unseen seeds:
+Highlands against the Alps window (final fit; fit seed 7, then three seeds the search never saw):
 
-| | target | fitted | unseen seeds |
+| | target | fit seed | unseen seeds |
 |---|---|---|---|
-| slope mean (deg) | 24.3 | 24.1 | 23.8-24.1 |
-| slope p95 (deg) | 46 | 46 | 46 |
-| relief span (m) | 3157 | 3182 | 2966-3529 |
-| Hack's exponent | 0.57 | 0.58 | 0.57-0.60 |
-| hypsometric integral | 0.36 | 0.24 | 0.20-0.25 |
-| drainage density | 0.39 | 0.60 | 0.59-0.61 |
-| bifurcation ratio | 3.4 | 2.2 | 2.5-2.6 |
+| slope mean (deg) | 24.3 | 24.7 | 24.0-25.1 |
+| slope p95 (deg) | 46 | 47 | 47-48 |
+| relief span (m) | 3157 | 2998 | 2982-3133 |
+| Hack's exponent | 0.57 | 0.57 | 0.54-0.56 |
+| hypsometric integral | 0.36 | 0.37 | 0.33-0.36 |
+| bifurcation ratio | 3.4 | 3.1 | 2.7-3.8 |
+| drainage density | 0.39 | 0.55 | 0.55-0.56 |
 
-The first fit, with only linear diffusion to smooth the land, could not reach the Alpine slope at all (4.6 degrees mean): smoothing was the only way it could hold the drainage density, and it flattens everything.
-Adding **thermal erosion** (material slides only where a slope exceeds the angle of repose, so steep faces stay steep) removed that limit. Slope, relief and Hack's law now fit and hold on new seeds.
+How it got there, in three fits:
+1. Linear diffusion only: could not reach the Alpine slope at all (4.6 degrees mean), because smoothing was the only way to hold the drainage density.
+2. Added **thermal erosion** (material slides only where a slope exceeds the angle of repose) and the massif shape knobs: slope, relief, Hack's law and the hypsometric integral all fit. But on unseen seeds the result **blew up numerically**
+   (heights of 1e22): the thermal update had eight neighbours moving 0.2 of the excess each, a weight sum over 1. Holding out seeds is what caught it.
+3. Capped the thermal update below the stability bound (and made `gen` refuse non-finite heights), then refit: the three unseen seeds are valid and close to every target except drainage density.
 
 What is still wrong, 2026-12-17:
-- **Hypsometric integral 0.24 against 0.36 and drainage density 0.60 against 0.39.** The land is too dissected and its high ground too concentrated: the base shape is a single massif and the valleys are too closely spaced. Shape knobs (massif radius and exponent) and more erosion iterations are the next things to fit.
-- Visually the result is uniformly rugged, with a faint diagonal combing on the hillsides (square-grid flow routing) and some lakes pressed against the map edge.
-- Only `highlands` is fitted. `coast` and `steppe` still use the first guesses.
-- A fitted world takes about 53 s (thermal passes), not 31 s.
+- **Drainage density 0.55 against 0.39**: the search hit its limits on diffusion and rolling relief. The valleys are still too closely spaced.
+- **Straight diagonal valleys.** Steepest-descent routing on a square grid locks onto the 45 degree lines, and the fit lowered the noise knob because no statistic penalised it. A river sinuosity statistic (real rivers wind) belongs in the next fit.
+- Visually the result is uniformly rugged. Only `highlands` is fitted; `coast` and `steppe` still use the first guesses.
+- Only about 15% of an alpine world is buildable ground: realistic, but a poor RTS map. Gentler archetypes need their own fits (the hills and plain windows are in `tools/refs/`).
+- A default 50 km world takes about 27 s for the whole pipeline.
 
 ## Climate and cover (2026-12-17, version 0.2 work): checked against what is known, not against data
 The temperate preset on the fitted highlands world (a 50 km Alpine-like massif, seed 7) gives:

@@ -293,20 +293,21 @@ func diffuse(h, n, k, tmp) {
     }
 }
 
-// the realism knobs per archetype. highlands is fitted to a real Alpine window by tools/fit (docs/REALISM.md); coast and steppe still have the
+// the realism knobs per archetype. highlands is fitted to a real Alpine window by tools/fit (tools/fits/highlands-alps.json, docs/REALISM.md); coast and steppe still have the
 // first guesses. Change a fitted number only with a new fit.
 func default_knob(arch, name) (v) {
     v = 0.0
     if arch == "highlands" {
-        if name == "erosion" { v = 0.0633004 }
-        if name == "diffusion" { v = 0.0880732 }
-        if name == "passes" { v = 4.0 }
-        if name == "rolling" { v = 1.94807 }
-        if name == "jitter" { v = 0.0378769 }
-        if name == "talus" { v = 0.951104 }
-        if name == "thermal" { v = 4.0 }
+        if name == "erosion" { v = 0.135002 }
+        if name == "diffusion" { v = 0.25 }
+        if name == "passes" { v = 7.0 }
+        if name == "rolling" { v = 3.0 }
+        if name == "jitter" { v = 0.0305538 }
+        if name == "talus" { v = 0.538184 }
+        if name == "thermal" { v = 2.0 }
         if name == "massif" { v = 0.62 }
-        if name == "shape" { v = 1.25 }
+        if name == "shape" { v = 0.522814 }
+        if name == "iterations" { v = 45.0 }
         return
     }
     if name == "erosion" { v = 0.05 }
@@ -318,6 +319,7 @@ func default_knob(arch, name) (v) {
     if name == "thermal" { v = 0.0 }
     if name == "massif" { v = 0.62 }
     if name == "shape" { v = 1.25 }
+    if name == "iterations" { v = 80.0 }
 }
 
 // thermal erosion: material slides down wherever a slope is steeper than the talus gradient (rise over run, 0.7 = 35 degrees), conserved,

@@ -18,7 +18,7 @@ Worlds for RTS games, from the simulation's point of view. A seeded 50 x 50 km l
 ./terroir guide                                         # JSON, for agents
 ```
 
-A 50 km world at 32 m (1563 x 1563 cells) takes about 53 s on 8 cores and 66 MB of memory; `--size 10 --iterations 40` is a half-second test. Archetypes: `highlands`, `coast`, `steppe`.
+A 50 km world at 32 m (1563 x 1563 cells) takes about 27 s on 8 cores (terrain, rivers, climate, settlements, roads and candidates) and a few hundred MB of memory; `--size 10 --iterations 40` is a half-second test. Archetypes: `highlands`, `coast`, `steppe`.
 
 ## How the land is made
 1. A base landscape for the archetype: a massif, or a sea on one side, or rolling steppe, plus kilometre-scale rolling relief so the plains are not planes.
@@ -28,7 +28,7 @@ A 50 km world at 32 m (1563 x 1563 cells) takes about 53 s on 8 cores and 66 MB 
 All of it uses only `+ - * / floor abs sqrt` and integer hashing, so a seed gives the same world on any machine (checked on one machine so far).
 
 ## Realism
-The `highlands` archetype is fitted to a real Alpine window by `tools/fit`: mean slope 24.1 deg (real 24.3), 95th percentile 46 (46), relief 3.2 km (3.2), Hack's exponent 0.58 (0.57), on seeds the fit never saw. Its drainage density and hypsometric integral are still off: [docs/REALISM.md](docs/REALISM.md).
+The `highlands` archetype is fitted to a real Alpine window by `tools/fit`: mean slope 24.0 to 25.1 deg (real 24.3), 95th percentile 47 to 48 (46), relief 3.0 to 3.1 km (3.2), hypsometric integral 0.33 to 0.36 (0.36), Hack's exponent 0.54 to 0.56 (0.57), on seeds the fit never saw. Its drainage density is still too high (0.55 against 0.39) and straight diagonal valleys remain: [docs/REALISM.md](docs/REALISM.md).
 
 ## Measured (2026-12-17, `spike/RESULTS.md`)
 Whole-world terrain at 8 m is 39M cells: noise 2.3 s on 8 workers, global drainage 7.6 s. Real SRTM terrain compresses to about 1.0-1.4 MiB per 50 km at 32 m (0.5 m precision):

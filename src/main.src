@@ -263,7 +263,7 @@ func cmd_gen(a) {
     size_km := 50.0
     cell := 32.0
     relief := 0.0
-    iters := 80
+    iters := 0
     river := 2.0
     kdt := 0.0
     kdiff := 0.0
@@ -297,11 +297,12 @@ func cmd_gen(a) {
     if !is_archetype(arch) { die(85, "unknown archetype " + arch + " (terroir archetypes)") }
     if size_km < 2.0 || size_km > 100.0 { die(85, "--size is 2..100 km") }
     if cell < 8.0 || cell > 128.0 { die(85, "--cell is 8..128 m") }
+    if iters == 0 { iters = int(default_knob(arch, "iterations")) }
     if iters < 0 || iters > 1000 { die(85, "--iterations is 0..1000") }
     if river < 0.05 || river > 1000.0 { die(85, "--river-km2 is 0.05..1000") }
     if len(out) == 0 { die(80, "--out DIR is required") }
     if relief == 0.0 {
-        relief = 4455.66
+        relief = 3867.8
         if arch == "coast" { relief = 1200.0 }
         if arch == "steppe" { relief = 450.0 }
     }
