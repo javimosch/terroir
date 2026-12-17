@@ -39,7 +39,7 @@ How it got there, in three fits:
 What is still wrong, 2026-12-17:
 - **Drainage density 0.55 against 0.39**: the search hit its limits on diffusion and rolling relief. The valleys are still too closely spaced.
 - **Straight diagonal valleys.** Steepest-descent routing on a square grid locks onto the 45 degree lines, and the fit lowered the noise knob because no statistic penalised it. A river sinuosity statistic (real rivers wind) belongs in the next fit.
-- Visually the result is uniformly rugged. Only `highlands` is fitted; `coast` and `steppe` still use the first guesses.
+- Visually the result is uniformly rugged.
 - Only about 15% of an alpine world is buildable ground: realistic, but a poor RTS map. Gentler archetypes need their own fits (the hills and plain windows are in `tools/refs/`).
 - A default 50 km world takes about 27 s for the whole pipeline.
 
@@ -57,4 +57,17 @@ temperature inversions, glaciers, soil, and the arid, tropical and boreal preset
 ## Settlements and roads (2026-12-17): checks against what is known
 On a 30 km steppe test world (seed 5): 1 city, 3 towns, 43 villages, 108 hamlets, about 200,000 people in 900 km2 (about 220 per km2, rural Europe is roughly 100 to 200); roads 292 km, 0.3 km/km2;
 the town-to-town road is 1.2 times the straight line (real roads detour 1.2 to 1.4); 77 bridges. The settlements sit in the low, wetter valleys and the high ground is empty, which is how real settlement works
-but gives a very uneven map to play on. Not checked: rank-size over many towns, road hierarchy against real networks, building lots (not built).
+but gives a very uneven map to play on. Not checked: rank-size over many towns, road hierarchy against real networks, building lots (built since: districts, avenues, plaza; plausible, not compared with real plans).
+
+## Fits baked into 0.9.0 (2026-12-17)
+Random search on full 50 km worlds, five rounds of 16 candidates, then three unseen seeds. `tools/fits/*.json` hold the parameters, `tools/refs/*.json` the real statistics (from SRTM, numbers only).
+A new knob, `--rejitter`, adds fresh cell-scale noise at every erosion iteration; with it the share of river length running straight along the grid fell from 19% to 6% in the highlands fit (the real Alps window: 0.8 to 5.8%).
+| archetype | against | slope mean / p95 (target) | hypsometric integral (target) | drainage density (target) | loss, fit / unseen seeds |
+|---|---|---|---|---|---|
+| highlands | Alps window | 21.5-22.5 / 47 (24.3 / 46) | 0.36-0.38 (0.36) | 0.53-0.56 (0.39) | 1.8 / 2.0 |
+| steppe | Auvergne hills window | 6.6-7.8 / 18-19 (8.5 / 20) | 0.31-0.39 (0.30) | 0.53-0.56 (0.48) | 2.8 / 4.5 |
+| coast | Dalmatia coast window, sea level 0.5 | 9.6-10.7 / 29-32 (9.3 / 26) | 0.30-0.31 (0.23) | 0.41-0.44 (0.15) | 6.7 / 7.4 |
+What the fits do not do:
+- **steppe**: the relief span is about 380 m against 1325 m in the real window, so it is a gentle plain with the slopes of hills, not the hills themselves. The unseen seeds are noticeably worse than the fit seed (loss 4.5 against 2.8); the bifurcation ratio swings between 2.5 and 5.8.
+- **coast**: drainage density is far too high (0.41 against 0.15, the real coast is karst with few surface rivers) and the hypsometric integral is high. It is the weakest fit; treat it as a plausible coast, not a Dalmatian one.
+- **highlands**: drainage density is still 0.53 against 0.39, and the bifurcation ratio is 2.2-2.9 against 3.4.

@@ -298,33 +298,48 @@ func diffuse(h, n, k, tmp) {
 
 // the realism knobs per archetype. highlands is fitted to a real Alpine window by tools/fit (tools/fits/highlands-alps.json, docs/REALISM.md); coast and steppe still have the
 // first guesses. Change a fitted number only with a new fit.
+// defaults fitted against real 50 km SRTM windows (tools/fits/*.json); see docs/REALISM.md for what each fit does and does not match
 func default_knob(arch, name) (v) {
     v = 0.0
     if arch == "highlands" {
         if name == "erosion" { v = 0.135002 }
         if name == "diffusion" { v = 0.25 }
-        if name == "passes" { v = 7.0 }
+        if name == "passes" { v = 8.0 }
         if name == "rolling" { v = 3.0 }
-        if name == "jitter" { v = 0.0305538 }
+        if name == "jitter" { v = 0.031179 }
         if name == "talus" { v = 0.538184 }
-        if name == "thermal" { v = 2.0 }
+        if name == "thermal" { v = 1.0 }
         if name == "massif" { v = 0.62 }
         if name == "shape" { v = 0.522814 }
-        if name == "iterations" { v = 45.0 }
-        if name == "rejitter" { v = 0.0 }
+        if name == "iterations" { v = 40.0 }
+        if name == "rejitter" { v = 0.6 }
         return
     }
-    if name == "erosion" { v = 0.05 }
-    if name == "diffusion" { v = 0.2 }
+    if arch == "coast" {
+        if name == "erosion" { v = 0.045038 }
+        if name == "diffusion" { v = 0.160258 }
+        if name == "passes" { v = 2.0 }
+        if name == "rolling" { v = 0.157211 }
+        if name == "jitter" { v = 0.18 }
+        if name == "talus" { v = 0.754696 }
+        if name == "thermal" { v = 0.0 }
+        if name == "massif" { v = 0.543086 }
+        if name == "shape" { v = 3.0 }
+        if name == "iterations" { v = 110.0 }
+        if name == "rejitter" { v = 0.25337 }
+        return
+    }
+    if name == "erosion" { v = 0.279466 }
+    if name == "diffusion" { v = 0.25 }
     if name == "passes" { v = 4.0 }
-    if name == "rolling" { v = 1.0 }
-    if name == "jitter" { v = 0.18 }
-    if name == "talus" { v = 0.8 }
+    if name == "rolling" { v = 2.25257 }
+    if name == "jitter" { v = 0.211015 }
+    if name == "talus" { v = 1.03483 }
     if name == "thermal" { v = 0.0 }
-    if name == "massif" { v = 0.62 }
-    if name == "shape" { v = 1.25 }
-    if name == "iterations" { v = 80.0 }
-    if name == "rejitter" { v = 0.0 }
+    if name == "massif" { v = 0.923025 }
+    if name == "shape" { v = 2.24045 }
+    if name == "iterations" { v = 54.0 }
+    if name == "rejitter" { v = 1.0 }
 }
 
 // thermal erosion: material slides down wherever a slope is steeper than the talus gradient (rise over run, 0.7 = 35 degrees), conserved,

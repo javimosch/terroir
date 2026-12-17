@@ -4,7 +4,7 @@
 
 Worlds for RTS games, from the simulation's point of view. A seeded 50 x 50 km landscape as data (heights in metres, river network, lakes, climate, land cover and tree cover, settlements, roads and bridges), with no pictures, so any engine decides how to draw it. One small native binary, written in machin. Same seed, same bytes.
 
-**Early (0.8).** Terrain, rivers, lakes, climate, land cover, tree cover, settlements, roads and bridges. Plus per-cell nav flags and a candidates file (chokepoints, airfields, resources, start sites) that a game can choose from. Plus building lots (a street grid and lots with a programme and floors per settlement). `terroir pack` and `unpack` make one lossless file per world (3.5 MB for 50 km); `terroir export` writes generic files any engine can read (tiled 16-bit PNG heightmaps with shared edges, PNG masks, GeoJSON). Not yet: organic city layouts, more fitted archetypes. **[Website](https://javimosch.github.io/terroir/)** · See [docs/REALISM.md](docs/REALISM.md) for how it compares with real landscapes, and where it does not.
+**Early (0.9).** Terrain, rivers, lakes, climate, land cover, tree cover, settlements, roads and bridges. Plus per-cell nav flags and a candidates file (chokepoints, airfields, resources, start sites) that a game can choose from. Plus building lots (a street grid and lots with a programme and floors per settlement). `terroir pack` and `unpack` make one lossless file per world (3.5 MB for 50 km); `terroir export` writes generic files any engine can read (tiled 16-bit PNG heightmaps with shared edges, PNG masks, GeoJSON). Not yet: organic city layouts, more fitted archetypes. **[Website](https://javimosch.github.io/terroir/)** · See [docs/REALISM.md](docs/REALISM.md) for how it compares with real landscapes, and where it does not.
 
 ![Highlands, 50 km](docs/highlands-50km.jpg)
 
@@ -49,7 +49,7 @@ Whole-world terrain at 8 m is 39M cells: noise 2.3 s on 8 workers, global draina
 the plan is to store 16 m or 32 m terrain and synthesise 8 m detail. The terrain is stored at 0.25 m steps, and `terroir pack` turns a whole world into one lossless file: **3.5 MB** for a default 50 km world, terrain 1.5 MB of it (an interpolating pyramid with Rice codes). See [docs/FORMAT.md](docs/FORMAT.md).
 
 ## Limits
-Terrain, rivers and lakes only. Only `highlands` is fitted to a real landscape; `coast` and `steppe` are first guesses. The straight-line drainage artefacts of square-grid flow routing are reduced, not gone.
+Terrain, rivers and lakes only. All three archetypes are fitted to real 50 km SRTM windows, `highlands` best, `coast` worst (drainage density 3 times too high, `steppe` has hills' slopes but a third of their relief); see docs/REALISM.md. The straight-line drainage artefacts of square-grid flow routing are reduced, not gone.
 Tested on Linux x86-64 only.
 
 MIT licence.

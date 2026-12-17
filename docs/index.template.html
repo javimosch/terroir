@@ -50,7 +50,7 @@ The terrain is {{.d.terrain_mb}} MB of it: heights are an interpolating pyramid 
 <div class="sx"><table><tr><th>file</th><th>as a folder</th><th>in the pack</th></tr>{{.d.pack_rows}}</table></div>
 
 <h2>Checked against real landscapes</h2>
-<p>The same statistics are measured on four real 50 km windows of NASA SRTM elevation data (public domain; only the numbers are kept here) and on a generated world. The highlands archetype is fitted to the Alps window; the fit is then run on seeds it never saw, which once caught the erosion blowing up.</p>
+<p>The same statistics are measured on four real 50 km windows of NASA SRTM elevation data (public domain; only the numbers are kept here) and on a generated world. The highlands archetype is fitted to the Alps window (steppe to the hills, coast to a Dalmatian coast) and the fit is checked on seeds it never saw, which once caught the erosion blowing up.</p>
 <div class="sx"><table><tr><th></th><th>mean slope</th><th>95th pct slope</th><th>hypsometric integral</th><th>Hack's exponent</th><th>straight river runs</th></tr>
 <tr><td>real: Alps</td><td>{{.alps.stats.slope_deg.mean}}&deg;</td><td>{{.alps.stats.slope_deg.p95}}&deg;</td><td>{{.alps.stats.hypsometric_integral}}</td><td>{{.alps.stats.hack[0].hack_h}}</td><td>{{.alps.stats.rivers.straight_percent}}%</td></tr>
 <tr><td>real: Auvergne hills</td><td>{{.hills.stats.slope_deg.mean}}&deg;</td><td>{{.hills.stats.slope_deg.p95}}&deg;</td><td>{{.hills.stats.hypsometric_integral}}</td><td>{{.hills.stats.hack[0].hack_h}}</td><td>{{.hills.stats.rivers.straight_percent}}%</td></tr>
@@ -80,7 +80,7 @@ terroir guide                                               # every key, as JSON
 </div>
 
 <h2>Limits</h2>
-<ul class="l"><li>Only the highlands archetype is fitted to a real landscape so far; see <a href="https://github.com/javimosch/terroir/blob/main/docs/REALISM.md">docs/REALISM.md</a> for every gap, including drainage density and the faint straight rivers that remain.</li>
+<ul class="l"><li>All three archetypes are fitted to real 50 km windows, highlands best and coast worst (its drainage density is about three times the real one); see <a href="https://github.com/javimosch/terroir/blob/main/docs/REALISM.md">docs/REALISM.md</a> for every gap, including drainage density and the faint straight rivers that remain.</li>
 <li>Climate, land cover, settlements, roads and lots are plausibility-checked against published values, not fitted to data.</li>
 <li>Lots are places for buildings, not buildings; streets are straight (no curves yet) and do not join the roads between settlements.</li>
 <li>Linux x86-64 only so far.</li></ul>

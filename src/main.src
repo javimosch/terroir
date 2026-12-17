@@ -42,7 +42,7 @@ func die(code, msg) {
     exit(code)
 }
 
-func version() (s) { s = "0.8.0" }
+func version() (s) { s = "0.9.0" }
 
 func guide_lines() (t) {
     t = []string{}
@@ -58,7 +58,7 @@ func guide_lines() (t) {
     t = append(t, "climates (--climate): temperate, boreal, mediterranean, continental, arid, tropical; --wind W|E|N|S is where the prevailing wind comes from")
     t = append(t, "layers: height, lakes, climate_temp, climate_precip, landcover, tree_conifer, tree_broadleaf, roads, nav (see docs/FORMAT.md); vectors: rivers, settlements, roads, bridges; candidates.json (chokepoints, airfields, resources, starts); --settlements sparse|normal|dense")
     t = append(t, "archetypes: highlands (a massif and its valleys), coast (land falling to a sea on the east), steppe (rolling plains)")
-    t = append(t, "defaults: seed 7, size 50 km, cell 32 m, relief 1800 m (highlands), 80 erosion iterations, rivers from 2 km2 of drainage")
+    t = append(t, "defaults: seed 7, size 50 km, cell 32 m, relief 3623 m (highlands), 80 erosion iterations, rivers from 2 km2 of drainage")
     t = append(t, "exit codes: 0 ok, 80 bad arguments, 85 bad value, 91 cannot write, 92 world or file not found, 110 internal error")
     t = append(t, "MIT licence")
 }
@@ -307,9 +307,9 @@ func cmd_gen(a) {
     if river < 0.05 || river > 1000.0 { die(85, "--river-km2 is 0.05..1000") }
     if len(out) == 0 { die(80, "--out DIR is required") }
     if relief == 0.0 {
-        relief = 3867.8
-        if arch == "coast" { relief = 1200.0 }
-        if arch == "steppe" { relief = 450.0 }
+        relief = 3623.3
+        if arch == "coast" { relief = 1478.0 }
+        if arch == "steppe" { relief = 362.2 }
     }
     if relief < 50.0 || relief > 6000.0 { die(85, "--relief is 50..6000 m") }
     // the realism knobs: 0 means the archetype's own value (fitted to real landscapes, see docs/REALISM.md)
