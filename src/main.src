@@ -49,6 +49,7 @@ func guide_lines() (t) {
     t = append(t, "terroir gen [--archetype A] [--seed N] [--size KM] [--cell M] [--relief M] [--iterations N] [--river-km2 X] [--erosion K] [--diffusion K] [--passes N] [--rolling X] [--jitter X] [--talus G] [--thermal N] [--rejitter X] [--massif R] [--shape P] [--climate PRESET] [--wind W|E|N|S] [--settlements sparse|normal|dense] [--name NAME] [--out DIR] [--look]")
     t = append(t, "    make a world: terrain eroded by its own rivers, a river network, statistics; writes DIR/world.json, layers/, vectors/")
     t = append(t, "terroir look DIR [--layer height|landcover|temp|precip|trees] [--out FILE.png]   a top-down preview")
+    t = append(t, "terroir look DIR --settlement NAME|ID|city|town|village [--size PX] [--out FILE.png]   a close-up of the streets and lots of one settlement")
     t = append(t, "terroir stats DIR                    slope, hypsometry, drainage and Hack's law, to compare with real landscapes")
     t = append(t, "terroir export DIR --out OUT [--tile CELLS]   generic files for any engine: tiled 16-bit PNG heightmaps (shared edges), PNG masks, GeoJSON")
     t = append(t, "terroir pack DIR --out FILE | unpack FILE --out DIR   one lossless file per world (heights as an interpolating pyramid with Rice codes)")
@@ -93,7 +94,7 @@ func guide(human) {
 func help_json() {
     j := "{\"ok\":true,\"tool\":\"terroir\",\"version\":" + json(version()) + ",\"output\":\"json\",\"commands\":{"
     j = j + "\"gen\":{\"args\":[],\"flags\":[\"--archetype A\",\"--seed N\",\"--size KM\",\"--cell M\",\"--relief M\",\"--iterations N\",\"--river-km2 X\",\"--erosion K\",\"--diffusion K\",\"--passes N\",\"--rolling X\",\"--jitter X\",\"--talus G\",\"--thermal N\",\"--rejitter X\",\"--massif R\",\"--shape P\",\"--climate PRESET\",\"--wind W|E|N|S\",\"--settlements D\",\"--name NAME\",\"--out DIR\",\"--look\"],\"auth\":false},"
-    j = j + "\"look\":{\"args\":[\"DIR\"],\"flags\":[\"--layer L\",\"--out FILE.png\"],\"auth\":false},\"stats\":{\"args\":[\"DIR\"],\"auth\":false},\"pack\":{\"args\":[\"DIR\"],\"flags\":[\"--out FILE\"],\"auth\":false},\"unpack\":{\"args\":[\"FILE\"],\"flags\":[\"--out DIR\"],\"auth\":false},\"export\":{\"args\":[\"DIR\"],\"flags\":[\"--out OUT\",\"--tile CELLS\"],\"auth\":false},\"archetypes\":{\"args\":[],\"auth\":false},"
+    j = j + "\"look\":{\"args\":[\"DIR\"],\"flags\":[\"--layer L\",\"--settlement S\",\"--size PX\",\"--out FILE.png\"],\"auth\":false},\"stats\":{\"args\":[\"DIR\"],\"auth\":false},\"pack\":{\"args\":[\"DIR\"],\"flags\":[\"--out FILE\"],\"auth\":false},\"unpack\":{\"args\":[\"FILE\"],\"flags\":[\"--out DIR\"],\"auth\":false},\"export\":{\"args\":[\"DIR\"],\"flags\":[\"--out OUT\",\"--tile CELLS\"],\"auth\":false},\"archetypes\":{\"args\":[],\"auth\":false},"
     j = j + "\"guide\":{\"args\":[],\"flags\":[\"--human\"],\"auth\":false},\"help-json\":{\"args\":[],\"auth\":false},\"version\":{\"args\":[],\"auth\":false},"
     j = j + "\"telemetry\":{\"args\":[],\"flags\":[\"--off\",\"--on\"],\"auth\":false},\"update\":{\"args\":[],\"flags\":[\"--check\",\"--force\"],\"auth\":false},"
     j = j + "\"install\":{\"args\":[],\"flags\":[\"--prefix DIR\"],\"auth\":false},\"uninstall\":{\"args\":[],\"flags\":[\"--prefix DIR\"],\"auth\":false}},"
@@ -463,12 +464,43 @@ func cmd_look(a) {
     dir := a[2]
     out := dir + "/preview.png"
     layer := "height"
+    which := ""
+    px := 900
     i := 3
     for i < len(a) {
-        if a[i] == "--out" && i + 1 < len(a) { out = a[i + 1] } else if a[i] == "--layer" && i + 1 < len(a) { layer = a[i + 1] } else { die(80, "unexpected argument " + a[i]) }
+        if a[i] == "--settlement" && i + 1 < len(a) { which = a[i + 1] } else if a[i] == "--size" && i + 1 < len(a) { px = parse_int(a[i + 1]) } else if a[i] == "--out" && i + 1 < len(a) { out = a[i + 1] } else if a[i] == "--layer" && i + 1 < len(a) { layer = a[i + 1] } else { die(80, "unexpected argument " + a[i]) }
         i = i + 2
     }
     if layer != "height" && layer != "landcover" && layer != "temp" && layer != "precip" && layer != "trees" { die(85, "--layer is height, landcover, temp, precip or trees") }
+    if len(which) > 0 {
+        if px < 200 || px > 4000 { die(85, "--size is 200..4000 pixels") }
+        // a close-up of one settlement: the best match of a name, an id, or "city" / "town" / "village" for the largest of that kind
+        sraw := read_file(dir + "/vectors/settlements.json")
+        lraw := read_file(dir + "/vectors/lots.json")
+        if len(sraw) == 0 || len(lraw) == 0 { die(92, "this world has no settlements or lots") }
+        sl := parse(sraw, SettleList{}).settlements
+        lf := parse(lraw, LotFile{}).settlements
+        pick := 0 - 1
+        bestpop := 0 - 1
+        si := 0
+        for si < len(sl) {
+            if sl[si].name == which || "s" + str(1000 + si) == which || (sl[si].kind == which && sl[si].pop > bestpop) {
+                if sl[si].pop > bestpop {
+                    pick = si
+                    bestpop = sl[si].pop
+                }
+            }
+            si = si + 1
+        }
+        if pick < 0 || pick >= len(lf) { die(92, "no settlement matches " + which + " (a name, an id like s1000, or city, town, village, hamlet)") }
+        rad := sl[pick].r * 1.25 + 60.0
+        rgb2 := alloc(px * px * 3)
+        render_settlement(lf[pick], sl[pick].x, sl[pick].y, rad, px, rgb2)
+        if write_png_rgb(out, rgb2, px, px) == 0 { die(91, "cannot write " + out) }
+        println("{\"ok\":true,\"data\":{\"preview\":" + json(out) + ",\"settlement\":" + json(sl[pick].name) + ",\"kind\":" + json(sl[pick].kind) + ",\"population\":" + str(sl[pick].pop) + ",\"half_width_m\":" + fmt0(rad) + "}}")
+        tel_report(0)
+        return
+    }
     w, h := load_world(dir)
     nt := make_net(h, w)
     nt = analyze(h, w, nt, false, dir)

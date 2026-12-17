@@ -272,3 +272,145 @@ func render_layer(layer, h, n, cell_m, lc, tarr8, parr8, cn, tc, tb, tn, rgb) {
         y = y + 1
     }
 }
+
+// ---------- a settlement close-up: streets, avenues and lots drawn from lots.json ----------
+type LotSet struct {
+    id string
+    kind string
+    street_w int
+    avenue_w int
+    streets [][]int
+    avenues [][]int
+    lots [][]int
+}
+
+type LotFile struct {
+    settlements []LotSet
+}
+
+func fill_line(rgb, n, x0, y0, x1, y1, wpx, r, g, b) {
+    dx := x1 - x0
+    dy := y1 - y0
+    len := sqrt(dx * dx + dy * dy)
+    steps := int(len) + 1
+    k := 0
+    rad := int(wpx / 2.0)
+    for k <= steps {
+        t := float(k) / float(steps)
+        cx := int(x0 + dx * t)
+        cy := int(y0 + dy * t)
+        yy := 0 - rad
+        for yy <= rad {
+            xx := 0 - rad
+            for xx <= rad {
+                put(rgb, n, cx + xx, cy + yy, r, g, b)
+                xx = xx + 1
+            }
+            yy = yy + 1
+        }
+        k = k + 1
+    }
+}
+
+func lot_colour(p) (r, g, b) {
+    r = 200.0
+    g = 200.0
+    b = 200.0
+    if p == 0 {
+        r = 205.0
+        g = 170.0
+        b = 120.0
+    } else if p == 1 {
+        r = 176.0
+        g = 118.0
+        b = 108.0
+    } else if p == 2 {
+        r = 232.0
+        g = 190.0
+        b = 60.0
+    } else if p == 3 {
+        r = 90.0
+        g = 112.0
+        b = 176.0
+    } else if p == 4 {
+        r = 120.0
+        g = 120.0
+        b = 132.0
+    } else if p == 5 {
+        r = 150.0
+        g = 150.0
+        b = 140.0
+    } else if p == 6 {
+        r = 190.0
+        g = 162.0
+        b = 100.0
+    } else if p == 7 {
+        r = 160.0
+        g = 130.0
+        b = 80.0
+    } else if p == 8 {
+        r = 245.0
+        g = 245.0
+        b = 245.0
+    } else if p == 9 {
+        r = 60.0
+        g = 172.0
+        b = 110.0
+    }
+}
+
+// draws one settlement's streets and lots into an n x n image centred on (cx, cy) metres, half-width rad metres
+func render_settlement(ls, cx, cy, rad, n, rgb) {
+    sc := float(n) / (2.0 * rad)
+    i := 0
+    for i < n * n {
+        poke_u8(rgb, i * 3, 118)
+        poke_u8(rgb, i * 3 + 1, 148)
+        poke_u8(rgb, i * 3 + 2, 98)
+        i = i + 1
+    }
+    for _, s := range ls.streets {
+        fill_line(rgb, n, (float(s[0]) / 10.0 - cx) * sc + float(n) / 2.0, (float(s[1]) / 10.0 - cy) * sc + float(n) / 2.0, (float(s[2]) / 10.0 - cx) * sc + float(n) / 2.0, (float(s[3]) / 10.0 - cy) * sc + float(n) / 2.0, float(ls.street_w) * sc * 0.9 + 1.0, 72.0, 72.0, 72.0)
+    }
+    for _, s := range ls.avenues {
+        fill_line(rgb, n, (float(s[0]) / 10.0 - cx) * sc + float(n) / 2.0, (float(s[1]) / 10.0 - cy) * sc + float(n) / 2.0, (float(s[2]) / 10.0 - cx) * sc + float(n) / 2.0, (float(s[3]) / 10.0 - cy) * sc + float(n) / 2.0, float(ls.avenue_w) * sc + 2.0, 55.0, 55.0, 55.0)
+    }
+    for _, l := range ls.lots {
+        // x, y, width, depth in decimetres, rotation in degrees, floors, programme
+        lx := float(l[0]) / 10.0
+        ly := float(l[1]) / 10.0
+        w := float(l[2]) / 10.0
+        d := float(l[3]) / 10.0
+        rot := l[4]
+        ci := rot / 15
+        c := ang_cos(ci % 12)
+        sn := ang_sin(ci % 12)
+        if rot >= 180 {
+            c = 0.0 - ang_cos((ci - 12 + 12) % 12)
+            sn = 0.0 - ang_sin((ci - 12 + 12) % 12)
+        }
+        half := sqrt(w * w + d * d) * 0.5 * sc
+        px := (lx - cx) * sc + float(n) / 2.0
+        py := (ly - cy) * sc + float(n) / 2.0
+        if px > 0.0 - half && py > 0.0 - half && px < float(n) + half && py < float(n) + half {
+            r, g, b := lot_colour(l[6])
+            yy := int(py - half) - 1
+            for yy <= int(py + half) + 1 {
+                xx := int(px - half) - 1
+                for xx <= int(px + half) + 1 {
+                    // pixel in the lot's own frame
+                    ux := (float(xx) + 0.5 - px) / sc
+                    uy := (float(yy) + 0.5 - py) / sc
+                    lxp := ux * c + uy * sn
+                    lyp := uy * c - ux * sn
+                    if abs(lxp) <= w * 0.5 && abs(lyp) <= d * 0.5 {
+                        edge := abs(lxp) > w * 0.5 - 0.7 / sc || abs(lyp) > d * 0.5 - 0.7 / sc
+                        if edge { put(rgb, n, xx, yy, 45.0, 45.0, 45.0) } else { put(rgb, n, xx, yy, r, g, b) }
+                    }
+                    xx = xx + 1
+                }
+                yy = yy + 1
+            }
+        }
+    }
+}

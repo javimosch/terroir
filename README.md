@@ -14,6 +14,7 @@ Worlds for RTS games, from the simulation's point of view. A seeded 50 x 50 km l
 ./terroir look w                                        # preview.png: hillshade, sea, lakes, rivers by order
 ./terroir look w --layer landcover                      # or temp, precip, trees
 ./terroir gen --settlements dense --out w2                    # sparse | normal | dense
+./terroir look w --settlement city                       # a close-up of one settlement: streets, avenues and lots
 ./terroir stats w                                       # slope, hypsometry, drainage density, Hack's law
 ./terroir pack w --out w.terroir                        # one lossless file, 3.5 MB for 50 km; unpack restores it
 ./terroir export w --out w_files                        # tiled PNG16 heightmaps, PNG masks, GeoJSON

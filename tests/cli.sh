@@ -145,6 +145,8 @@ if c: assert len(c[0][\"avenues\"])==2 and c[0][\"avenue_w\"]>c[0][\"street_w\"]
 for e in L:
     if e[\"kind\"] in (\"town\",\"city\",\"village\") and e[\"lots\"]: assert len(e[\"streets\"])>0
     for s in e[\"streets\"]: assert len(s)==4"'
+ok "look --settlement draws a close-up and rejects bad names" '"$B" look w_dense --settlement town --size 300 --out sc.png | grep -q "\"settlement\"" && [ -s sc.png ] && python3 -c "
+import struct;b=open(\"sc.png\",\"rb\").read();w,h,bd,ct=struct.unpack(\">IIBB\",b[16:26]);assert (w,h,ct)==(300,300,2)" && [ $(code look w_dense --settlement nowhere) = 92 ] && [ $(code look w_dense --settlement town --size 50) = 85 ]'
 ok "dense has more settlements than sparse" 'python3 -c "
 import json
 def n(f):
