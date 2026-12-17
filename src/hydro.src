@@ -1,0 +1,208 @@
+// hydro: rivers from the drainage network: cells that drain at least river_km2, joined into segments between confluences, with Strahler order and width.
+
+// runoff 0.012 m3/s per km2 (a temperate 380 mm/yr); width = 2.7 sqrt(Q), the usual hydraulic-geometry rule
+func river_width(area_km2) (w) {
+    q := 0.012 * area_km2
+    w = 2.7 * sqrt(q)
+    if w < 1.5 { w = 1.5 }
+}
+
+// lakes: big connected flats left where the flood filled a depression (a filled cell sits eps above its receiver). lake[c] = 1 in a lake.
+// Returns the number of lakes and their cells. Run it on the fresh heights: a saved (quantised) copy cannot tell a filled flat from a gentle plain.
+func mark_lakes(h, n, recv, sea, lake, min_cells) (nlakes, lake_cells) {
+    m := n * n
+    stack := alloc(m * 4)
+    comp := alloc(m * 4)
+    i := 0
+    for i < m {
+        poke_u8(lake, i, 0)
+        r := peek_i32(recv, i * 4)
+        if r != i && peek_f32(h, i * 4) > sea && peek_f32(h, i * 4) - peek_f32(h, r * 4) < 0.004 { poke_u8(lake, i, 1) }
+        i = i + 1
+    }
+    nlakes = 0
+    lake_cells = 0
+    i = 0
+    for i < m {
+        if peek_u8(lake, i) == 1 {
+            sp := 0
+            cn := 0
+            poke_u8(lake, i, 3)
+            poke_i32(stack, 0, i)
+            sp = 1
+            for sp > 0 {
+                sp = sp - 1
+                c := peek_i32(stack, sp * 4)
+                poke_i32(comp, cn * 4, c)
+                cn = cn + 1
+                cx := c % n
+                cy := c / n
+                if cx > 0 && peek_u8(lake, c - 1) == 1 {
+                    poke_u8(lake, c - 1, 3)
+                    poke_i32(stack, sp * 4, c - 1)
+                    sp = sp + 1
+                }
+                if cx < n - 1 && peek_u8(lake, c + 1) == 1 {
+                    poke_u8(lake, c + 1, 3)
+                    poke_i32(stack, sp * 4, c + 1)
+                    sp = sp + 1
+                }
+                if cy > 0 && peek_u8(lake, c - n) == 1 {
+                    poke_u8(lake, c - n, 3)
+                    poke_i32(stack, sp * 4, c - n)
+                    sp = sp + 1
+                }
+                if cy < n - 1 && peek_u8(lake, c + n) == 1 {
+                    poke_u8(lake, c + n, 3)
+                    poke_i32(stack, sp * 4, c + n)
+                    sp = sp + 1
+                }
+            }
+            if cn >= min_cells {
+                nlakes = nlakes + 1
+                lake_cells = lake_cells + cn
+                k := 0
+                for k < cn {
+                    poke_u8(lake, peek_i32(comp, k * 4), 2)
+                    k = k + 1
+                }
+            }
+        }
+        i = i + 1
+    }
+    // keep only the real lakes as 1
+    i = 0
+    for i < m {
+        if peek_u8(lake, i) == 2 { poke_u8(lake, i, 1) } else { poke_u8(lake, i, 0) }
+        i = i + 1
+    }
+    free(stack)
+    free(comp)
+}
+
+// marks river cells, their Strahler order and their upstream count. Returns the number of river cells. Cells in a lake are not river.
+func mark_rivers(h, n, recv, order, acc, cell_m, sea, river_km2, lake, isriver, strahler, indeg) (count) {
+    m := n * n
+    thr := river_km2 * 1000000.0 / (cell_m * cell_m)
+    count = 0
+    i := 0
+    for i < m {
+        poke_u8(isriver, i, 0)
+        poke_u8(strahler, i, 0)
+        poke_u8(indeg, i, 0)
+        if peek_f64(acc, i * 8) >= thr && peek_f32(h, i * 4) > sea && peek_u8(lake, i) == 0 {
+            poke_u8(isriver, i, 1)
+            count = count + 1
+        }
+        i = i + 1
+    }
+    i = 0
+    for i < m {
+        r := peek_i32(recv, i * 4)
+        if peek_u8(isriver, i) == 1 && r != i && peek_u8(isriver, r) == 1 { poke_u8(indeg, r, peek_u8(indeg, r) + 1) }
+        i = i + 1
+    }
+    // Strahler order, donors before receivers
+    maxo := alloc(m)
+    cnto := alloc(m)
+    k := m - 1
+    for k >= 0 {
+        c := peek_i32(order, k * 4)
+        if peek_u8(isriver, c) == 1 {
+            o := 1
+            if peek_u8(indeg, c) > 0 {
+                o = peek_u8(maxo, c)
+                if peek_u8(cnto, c) >= 2 { o = o + 1 }
+            }
+            poke_u8(strahler, c, o)
+            r := peek_i32(recv, c * 4)
+            if r != c && peek_u8(isriver, r) == 1 {
+                if o > peek_u8(maxo, r) {
+                    poke_u8(maxo, r, o)
+                    poke_u8(cnto, r, 1)
+                } else if o == peek_u8(maxo, r) {
+                    poke_u8(cnto, r, peek_u8(cnto, r) + 1)
+                }
+            }
+        }
+        k = k - 1
+    }
+    free(maxo)
+    free(cnto)
+}
+
+func fmt1(v) (s) { s = str(float(int(v * 10.0 + 0.5)) / 10.0) }
+
+// the rivers as JSON: [{"order":3,"w":12.4,"pts":[[x,y,z,w],...]},...]. Returns the JSON, the number of segments and the river length in km.
+// counts[k] gets the number of segments of Strahler order k.
+func river_json(h, n, recv, acc, cell_m, isriver, strahler, indeg, counts) (js, nseg, len_km) {
+    m := n * n
+    parts := []string{}
+    nseg = 0
+    total := 0.0
+    i := 0
+    for i < m {
+        if peek_u8(isriver, i) == 1 && (peek_u8(indeg, i) == 0 || peek_u8(indeg, i) >= 2) {
+            pts := []string{}
+            cur := i
+            ord := peek_u8(strahler, i)
+            for true {
+                a := peek_f64(acc, cur * 8) * cell_m * cell_m / 1000000.0
+                pts = append(pts, "[" + fmt1((float(cur % n) + 0.5) * cell_m) + "," + fmt1((float(cur / n) + 0.5) * cell_m) + "," + fmt1(peek_f32(h, cur * 4)) + "," + fmt1(river_width(a)) + "]")
+                r := peek_i32(recv, cur * 4)
+                if r == cur { break }
+                step := cell_m
+                if cur % n != r % n && cur / n != r / n { step = cell_m * 1.41421356 }
+                total = total + step
+                if peek_u8(isriver, r) == 0 {
+                    pts = append(pts, "[" + fmt1((float(r % n) + 0.5) * cell_m) + "," + fmt1((float(r / n) + 0.5) * cell_m) + "," + fmt1(peek_f32(h, r * 4)) + ",0]")
+                    break
+                }
+                cur = r
+                if peek_u8(indeg, cur) >= 2 {
+                    a2 := peek_f64(acc, cur * 8) * cell_m * cell_m / 1000000.0
+                    pts = append(pts, "[" + fmt1((float(cur % n) + 0.5) * cell_m) + "," + fmt1((float(cur / n) + 0.5) * cell_m) + "," + fmt1(peek_f32(h, cur * 4)) + "," + fmt1(river_width(a2)) + "]")
+                    break
+                }
+            }
+            parts = append(parts, "{\"order\":" + str(ord) + ",\"pts\":[" + join(pts, ",") + "]}")
+            if ord < 12 { counts[ord] = counts[ord] + 1 }
+            nseg = nseg + 1
+        }
+        i = i + 1
+    }
+    js = "[" + join(parts, ",") + "]"
+    len_km = total / 1000.0
+}
+
+// length of the main stem upstream of an outlet, following the donor with the largest drainage each time, in km
+func main_stem_km(n, recv, acc, cell_m, outlet) (km) {
+    km = 0.0
+    cur := outlet
+    dxs := []int{1, 0 - 1, 0, 0, 1, 1, 0 - 1, 0 - 1}
+    dys := []int{0, 0, 1, 0 - 1, 1, 0 - 1, 1, 0 - 1}
+    for true {
+        cx := cur % n
+        cy := cur / n
+        best := 0 - 1
+        ba := 0.0
+        d := 0
+        for d < 8 {
+            nx := cx + dxs[d]
+            ny := cy + dys[d]
+            if nx >= 0 && nx < n && ny >= 0 && ny < n {
+                nb := ny * n + nx
+                if nb != cur && peek_i32(recv, nb * 4) == cur && peek_f64(acc, nb * 8) > ba {
+                    ba = peek_f64(acc, nb * 8)
+                    best = nb
+                }
+            }
+            d = d + 1
+        }
+        if best < 0 { break }
+        step := cell_m
+        if best % n != cx && best / n != cy { step = cell_m * 1.41421356 }
+        km = km + step / 1000.0
+        cur = best
+    }
+}

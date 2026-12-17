@@ -1,0 +1,108 @@
+// look: a 2D top-down preview of a world: hillshade, hypsometric tint, sea and rivers. The way an agent (or you) checks the terrain.
+
+func lerpf(a, b, t) (r) { r = a + (b - a) * t }
+
+// colour ramp over land by relative height 0..1
+func land_rgb(t) (r, g, b) {
+    if t < 0.25 {
+        k := t / 0.25
+        r = lerpf(92.0, 168.0, k)
+        g = lerpf(138.0, 164.0, k)
+        b = lerpf(76.0, 96.0, k)
+    } else if t < 0.55 {
+        k := (t - 0.25) / 0.30
+        r = lerpf(168.0, 146.0, k)
+        g = lerpf(164.0, 118.0, k)
+        b = lerpf(96.0, 88.0, k)
+    } else if t < 0.8 {
+        k := (t - 0.55) / 0.25
+        r = lerpf(146.0, 176.0, k)
+        g = lerpf(118.0, 170.0, k)
+        b = lerpf(88.0, 164.0, k)
+    } else {
+        k := (t - 0.8) / 0.2
+        r = lerpf(176.0, 248.0, k)
+        g = lerpf(170.0, 248.0, k)
+        b = lerpf(164.0, 252.0, k)
+    }
+}
+
+func put(rgb, n, x, y, r, g, b) {
+    if x >= 0 && x < n && y >= 0 && y < n {
+        o := (y * n + x) * 3
+        poke_u8(rgb, o, int(clampf(r, 0.0, 255.0)))
+        poke_u8(rgb, o + 1, int(clampf(g, 0.0, 255.0)))
+        poke_u8(rgb, o + 2, int(clampf(b, 0.0, 255.0)))
+    }
+}
+
+func render_look(h, n, cell_m, sea, hmax, lake, isriver, strahler, rgb) {
+    y := 0
+    for y < n {
+        x := 0
+        for x < n {
+            c := y * n + x
+            v := peek_f32(h, c * 4)
+            xm := x - 1
+            xp := x + 1
+            ym := y - 1
+            yp := y + 1
+            if xm < 0 { xm = 0 }
+            if ym < 0 { ym = 0 }
+            if xp > n - 1 { xp = n - 1 }
+            if yp > n - 1 { yp = n - 1 }
+            gx := (peek_f32(h, (y * n + xp) * 4) - peek_f32(h, (y * n + xm) * 4)) / (float(xp - xm) * cell_m)
+            gy := (peek_f32(h, (yp * n + x) * 4) - peek_f32(h, (ym * n + x) * 4)) / (float(yp - ym) * cell_m)
+            ex := 2.2
+            nl := sqrt(gx * gx * ex * ex + gy * gy * ex * ex + 1.0)
+            // light from the north-west, 45 degrees up
+            shade := (gx * ex * 0.5 + gy * ex * 0.5 + 0.7) / nl
+            shade = clampf(shade, 0.0, 1.0)
+            r := 0.0
+            g := 0.0
+            b := 0.0
+            if peek_u8(lake, c) == 1 {
+                r = 70.0
+                g = 135.0
+                b = 205.0
+            } else if v <= sea {
+                dep := clampf((sea - v) / 90.0, 0.0, 1.0)
+                r = lerpf(120.0, 30.0, dep)
+                g = lerpf(165.0, 70.0, dep)
+                b = lerpf(205.0, 130.0, dep)
+            } else {
+                t := (v - sea) / (hmax - sea + 0.001)
+                r, g, b = land_rgb(clampf(t, 0.0, 1.0))
+                f := 0.55 + 0.75 * shade
+                r = r * f
+                g = g * f
+                b = b * f
+            }
+            put(rgb, n, x, y, r, g, b)
+            x = x + 1
+        }
+        y = y + 1
+    }
+    // rivers, thicker with Strahler order
+    i := 0
+    for i < n * n {
+        if peek_u8(isriver, i) == 1 {
+            o := peek_u8(strahler, i)
+            rad := 0
+            if o >= 3 { rad = 1 }
+            if o >= 5 { rad = 2 }
+            cx := i % n
+            cy := i / n
+            dy := 0 - rad
+            for dy <= rad {
+                dx := 0 - rad
+                for dx <= rad {
+                    put(rgb, n, cx + dx, cy + dy, 40.0, 110.0, 200.0)
+                    dx = dx + 1
+                }
+                dy = dy + 1
+            }
+        }
+        i = i + 1
+    }
+}

@@ -1,0 +1,67 @@
+// noise: deterministic value noise. Only + - * / floor abs and integer hashing, so the same seed gives the same bytes on every machine.
+
+func clampf(v, lo, hi) (r) {
+    r = v
+    if r < lo { r = lo }
+    if r > hi { r = hi }
+}
+
+func smooth(t) (r) { r = t * t * (3.0 - 2.0 * t) }
+
+func hash2(ix, iy, s) (u) {
+    h := (ix * 73856093 + iy * 19349663 + s * 2654435) % 2147483629
+    if h < 0 { h = h + 2147483629 }
+    h = (h * 48271 + 12345) % 2147483647
+    h = (h * 16807) % 2147483647
+    u = float(h) / 2147483647.0
+}
+
+func vnoise2(x, y, s) (v) {
+    fx := floor(x)
+    fy := floor(y)
+    ix := int(fx) + 4000
+    iy := int(fy) + 4000
+    tx := smooth(x - fx)
+    ty := smooth(y - fy)
+    a := hash2(ix, iy, s) + (hash2(ix + 1, iy, s) - hash2(ix, iy, s)) * tx
+    b := hash2(ix, iy + 1, s) + (hash2(ix + 1, iy + 1, s) - hash2(ix, iy + 1, s)) * tx
+    v = a + (b - a) * ty
+}
+
+// smooth fractal noise, 0..1, x and y in km, fr0 = cycles per km of the first octave
+func fbm2(x, y, s, oct, fr0) (v) {
+    v = 0.0
+    amp := 0.5
+    tot := 0.0
+    fr := fr0
+    o := 0
+    for o < oct {
+        v = v + amp * vnoise2(x * fr, y * fr, s + o * 31)
+        tot = tot + amp
+        amp = amp * 0.5
+        fr = fr * 2.03
+        o = o + 1
+    }
+    v = v / tot
+}
+
+// ridged multifractal, 0..about 1
+func ridged2(x, y, s, oct, fr0) (h) {
+    h = 0.0
+    amp := 1.0
+    tot := 0.0
+    fr := fr0
+    w := 1.0
+    o := 0
+    for o < oct {
+        n := 1.0 - abs(2.0 * vnoise2(x * fr, y * fr, s + o * 31) - 1.0)
+        n = n * n * w
+        h = h + n * amp
+        tot = tot + amp
+        w = clampf(n * 1.6, 0.0, 1.0)
+        amp = amp * 0.5
+        fr = fr * 2.03
+        o = o + 1
+    }
+    h = h / tot
+}

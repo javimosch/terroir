@@ -1,0 +1,288 @@
+// terrain: a base landscape from an archetype, then stream-power erosion so that the rivers and valleys are made by the water that drains them.
+// Grids are raw memory: n x n cells, f32 heights in metres, row 0 north, x east. Cell size cell_m.
+
+func smoothstep(a, b, x) (r) { r = smooth(clampf((x - a) / (b - a), 0.0, 1.0)) }
+
+// known archetypes
+func is_archetype(a) (ok) { ok = a == "highlands" || a == "coast" || a == "steppe" }
+
+// kilometre-scale rolling relief, so the plains are never a plane and the water has hills to wander round
+func rolling(x, y, seed) (r) {
+    r = 20.0 + 170.0 * fbm2(x, y, seed + 17, 5, 0.22) + 45.0 * fbm2(x, y, seed + 23, 4, 0.8)
+}
+
+func base_height(x, y, w, seed, arch, relief) (h) {
+    h = shape_height(x, y, w, seed, arch, relief)
+    // not on the sea floor
+    if h > 0.0 - 1.0 { h = h + rolling(x, y, seed) * (1.0 - 0.0) }
+}
+
+func shape_height(x, y, w, seed, arch, relief) (h) {
+    u := x / w
+    v := y / w
+    edge := min4(u, 1.0 - u, v, 1.0 - v)
+    ramp := smoothstep(0.0, 0.16, edge)
+    km := w
+    if arch == "highlands" {
+        // a massif off the middle, ridged and warped, falling away toward every edge so the rivers leave low
+        wx := u + (fbm2(x, y, seed + 5, 3, 0.07) - 0.5) * 0.35
+        wy := v + (fbm2(x, y, seed + 9, 3, 0.07) - 0.5) * 0.35
+        d := sqrt((wx - 0.5) * (wx - 0.5) + (wy - 0.52) * (wy - 0.52))
+        m := clampf(1.0 - d / 0.62, 0.0, 1.0)
+        m = pow(m, 1.25)
+        r := ridged2(x, y, seed + 1, 7, 0.085)
+        h = relief * (0.06 + 0.94 * m * (0.25 + 0.75 * r)) * (0.6 + 0.4 * ramp)
+    } else if arch == "coast" {
+        // land rising from a sea on the east side; ridged hills inland
+        f := clampf((0.72 - u) / 0.72, 0.0, 1.0)
+        r := ridged2(x, y, seed + 1, 7, 0.07)
+        hills := fbm2(x, y, seed + 3, 4, 0.1)
+        h = relief * (0.10 * f + 0.9 * pow(f, 1.4) * (0.2 + 0.8 * r) + 0.1 * hills * f)
+        // the sea floor
+        if u > 0.72 { h = 0.0 - 90.0 * smoothstep(0.72, 1.0, u) - 4.0 }
+        h = h * (0.55 + 0.45 * smoothstep(0.0, 0.1, min3(v, 1.0 - v, u))) 
+        if u > 0.72 { h = 0.0 - 90.0 * smoothstep(0.72, 1.0, u) - 4.0 }
+    } else {
+        // steppe: broad rolling relief
+        r := fbm2(x, y, seed + 1, 6, 0.06)
+        h = relief * (0.15 + 0.85 * r) * (0.5 + 0.5 * ramp)
+    }
+}
+
+func min3(a, b, c) (r) {
+    r = a
+    if b < r { r = b }
+    if c < r { r = c }
+}
+
+func min4(a, b, c, d) (r) {
+    r = min3(a, b, c)
+    if d < r { r = d }
+}
+
+func fill_rows(h, n, y0, y1, cell_km, w, seed, arch, relief, done) {
+    y := y0
+    for y < y1 {
+        x := 0
+        for x < n {
+            poke_f32(h, (y * n + x) * 4, base_height(float(x) * cell_km, float(y) * cell_km, w, seed, arch, relief))
+            x = x + 1
+        }
+        y = y + 1
+    }
+    done <- 1
+}
+
+func gen_base(h, n, cell_m, seed, arch, relief, workers) {
+    done := make(chan int)
+    w := float(n) * cell_m / 1000.0
+    k := 0
+    for k < workers {
+        go fill_rows(h, n, n * k / workers, n * (k + 1) / workers, cell_m / 1000.0, w, seed, arch, relief, done)
+        k = k + 1
+    }
+    k = 0
+    for k < workers {
+        r := <-done
+        k = k + 1
+    }
+}
+
+// ---------- binary min-heap on (key f32, cell i32) ----------
+func hp_new(cap) (hp) {
+    hp = alloc(8 + cap * 8)
+    poke_i64(hp, 0, 0)
+}
+
+func hp_push(hp, key, cell) {
+    n := peek_i64(hp, 0)
+    i := n
+    poke_i64(hp, 0, n + 1)
+    for i > 0 {
+        p := (i - 1) / 2
+        pk := peek_f32(hp, 8 + p * 8)
+        if pk <= key { break }
+        poke_f32(hp, 8 + i * 8, pk)
+        poke_i32(hp, 12 + i * 8, peek_i32(hp, 12 + p * 8))
+        i = p
+    }
+    poke_f32(hp, 8 + i * 8, key)
+    poke_i32(hp, 12 + i * 8, cell)
+}
+
+func hp_pop(hp) (cell, key) {
+    n := peek_i64(hp, 0) - 1
+    poke_i64(hp, 0, n)
+    cell = peek_i32(hp, 12)
+    key = peek_f32(hp, 8)
+    if n == 0 { return }
+    lk := peek_f32(hp, 8 + n * 8)
+    lc := peek_i32(hp, 12 + n * 8)
+    i := 0
+    for true {
+        c := i * 2 + 1
+        if c >= n { break }
+        ck := peek_f32(hp, 8 + c * 8)
+        if c + 1 < n {
+            rk := peek_f32(hp, 8 + (c + 1) * 8)
+            if rk < ck {
+                c = c + 1
+                ck = rk
+            }
+        }
+        if lk <= ck { break }
+        poke_f32(hp, 8 + i * 8, ck)
+        poke_i32(hp, 12 + i * 8, peek_i32(hp, 12 + c * 8))
+        i = c
+    }
+    poke_f32(hp, 8 + i * 8, lk)
+    poke_i32(hp, 12 + i * 8, lc)
+}
+
+// priority-flood with epsilon: fills pits (h in place), gives every cell its receiver, and an order with receivers first.
+// Border cells and cells at or below sea level are outlets.
+func flood(h, n, recv, order, seen, sea) {
+    hp := hp_new(n * n)
+    eps := 0.0005
+    m := n * n
+    i := 0
+    for i < m {
+        poke_u8(seen, i, 0)
+        i = i + 1
+    }
+    i = 0
+    for i < m {
+        cx := i % n
+        cy := i / n
+        if cx == 0 || cy == 0 || cx == n - 1 || cy == n - 1 || peek_f32(h, i * 4) <= sea {
+            poke_u8(seen, i, 1)
+            poke_i32(recv, i * 4, i)
+            hp_push(hp, peek_f32(h, i * 4), i)
+        }
+        i = i + 1
+    }
+    k := 0
+    dxs := []int{1, 0 - 1, 0, 0, 1, 1, 0 - 1, 0 - 1}
+    dys := []int{0, 0, 1, 0 - 1, 1, 0 - 1, 1, 0 - 1}
+    for peek_i64(hp, 0) > 0 {
+        c, key := hp_pop(hp)
+        poke_i32(order, k * 4, c)
+        k = k + 1
+        cx := c % n
+        cy := c / n
+        d := 0
+        for d < 8 {
+            nx := cx + dxs[d]
+            ny := cy + dys[d]
+            if nx >= 0 && nx < n && ny >= 0 && ny < n {
+                nb := ny * n + nx
+                if peek_u8(seen, nb) == 0 {
+                    poke_u8(seen, nb, 1)
+                    hv := peek_f32(h, nb * 4)
+                    if hv < key + eps {
+                        hv = key + eps
+                        poke_f32(h, nb * 4, hv)
+                    }
+                    poke_i32(recv, nb * 4, c)
+                    hp_push(hp, hv, nb)
+                }
+            }
+            d = d + 1
+        }
+    }
+    free(hp)
+}
+
+// drainage area in cells (f64): donors before receivers = the order backwards
+func accumulate(acc, n, recv, order) {
+    m := n * n
+    i := 0
+    for i < m {
+        poke_f64(acc, i * 8, 1.0)
+        i = i + 1
+    }
+    k := m - 1
+    for k >= 0 {
+        c := peek_i32(order, k * 4)
+        r := peek_i32(recv, c * 4)
+        if r != c { poke_f64(acc, r * 8, peek_f64(acc, r * 8) + peek_f64(acc, c * 8)) }
+        k = k - 1
+    }
+}
+
+// one implicit stream-power step (Braun and Willett, n = 1, m = 1/2): h = (h + U dt + f h_recv) / (1 + f), f = K dt sqrt(A) / length
+func erode_step(h, n, recv, order, acc, cell_m, kdt, uplift_dt) {
+    m := n * n
+    k := 0
+    for k < m {
+        c := peek_i32(order, k * 4)
+        r := peek_i32(recv, c * 4)
+        if r != c {
+            len := cell_m
+            if c % n != r % n && c / n != r / n { len = cell_m * 1.41421356 }
+            f := kdt * sqrt(peek_f64(acc, c * 8) * cell_m * cell_m) / len
+            hv := peek_f32(h, c * 4) + uplift_dt
+            poke_f32(h, c * 4, (hv + f * peek_f32(h, r * 4)) / (1.0 + f))
+        }
+        k = k + 1
+    }
+}
+
+// the whole landscape: iterations of flood + accumulate + erode + a little hillslope diffusion. h holds the result, recv/order/acc the final drainage.
+func erode_world(h, n, cell_m, sea, iters, kdt, kdiff, passes, recv, order, seen, acc) {
+    tmp := alloc(n * n * 4)
+    it := 0
+    for it < iters {
+        flood(h, n, recv, order, seen, sea)
+        accumulate(acc, n, recv, order)
+        erode_step(h, n, recv, order, acc, cell_m, kdt, 0.0)
+        if kdiff > 0.0 {
+            p := 0
+            for p < passes {
+                diffuse(h, n, kdiff, tmp)
+                p = p + 1
+            }
+        }
+        it = it + 1
+    }
+    free(tmp)
+    flood(h, n, recv, order, seen, sea)
+    accumulate(acc, n, recv, order)
+}
+
+// cell-scale white noise (deterministic by cell), so steepest descent on a smooth slope does not lock onto the eight grid directions
+func jitter(h, n, amp, seed) {
+    m := n * n
+    i := 0
+    for i < m {
+        v := peek_f32(h, i * 4)
+        poke_f32(h, i * 4, v + (hash2(i % n, i / n, seed + 977) - 0.5) * 2.0 * amp)
+        i = i + 1
+    }
+}
+
+// hillslope diffusion: each interior cell moves k of the way to the mean of its four neighbours (border cells stay)
+func diffuse(h, n, k, tmp) {
+    y := 1
+    for y < n - 1 {
+        x := 1
+        for x < n - 1 {
+            c := y * n + x
+            v := peek_f32(h, c * 4)
+            mean := (peek_f32(h, (c - 1) * 4) + peek_f32(h, (c + 1) * 4) + peek_f32(h, (c - n) * 4) + peek_f32(h, (c + n) * 4)) * 0.25
+            poke_f32(tmp, c * 4, v + k * (mean - v))
+            x = x + 1
+        }
+        y = y + 1
+    }
+    y = 1
+    for y < n - 1 {
+        x := 1
+        for x < n - 1 {
+            c := y * n + x
+            poke_f32(h, c * 4, peek_f32(tmp, c * 4))
+            x = x + 1
+        }
+        y = y + 1
+    }
+}

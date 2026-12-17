@@ -1,0 +1,100 @@
+// stats: how realistic is it? Numbers that can be compared with real landscapes (see docs/REALISM.md).
+
+// slope in degrees from central differences at the cell size, over interior land cells
+func slope_stats(h, n, cell_m, sea) (mean, p50, p95) {
+    hist := alloc(91 * 8)
+    cnt := 0
+    sum := 0.0
+    y := 1
+    for y < n - 1 {
+        x := 1
+        for x < n - 1 {
+            c := y * n + x
+            if peek_f32(h, c * 4) > sea {
+                gx := (peek_f32(h, (c + 1) * 4) - peek_f32(h, (c - 1) * 4)) / (2.0 * cell_m)
+                gy := (peek_f32(h, (c + n) * 4) - peek_f32(h, (c - n) * 4)) / (2.0 * cell_m)
+                // degrees: atan(g) by a series-free approach: use asin(g / sqrt(1 + g^2))
+                g := sqrt(gx * gx + gy * gy)
+                deg := asin(g / sqrt(1.0 + g * g)) * 57.29577951308232
+                b := int(deg)
+                if b > 90 { b = 90 }
+                poke_i64(hist, b * 8, peek_i64(hist, b * 8) + 1)
+                sum = sum + deg
+                cnt = cnt + 1
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    mean = 0.0
+    p50 = 0.0
+    p95 = 0.0
+    if cnt > 0 {
+        mean = sum / float(cnt)
+        acc := 0
+        b := 0
+        for b <= 90 {
+            acc = acc + peek_i64(hist, b * 8)
+            if p50 == 0.0 && acc * 2 >= cnt { p50 = float(b) }
+            if p95 == 0.0 && acc * 100 >= cnt * 95 { p95 = float(b) }
+            b = b + 1
+        }
+    }
+    free(hist)
+}
+
+// hypsometric integral over land: (mean - min) / (max - min); about 0.3 to 0.5 for real catchments
+func hypsometric(h, n, sea) (hi, land_frac, hmin, hmax) {
+    m := n * n
+    hmin = 1000000.0
+    hmax = 0.0 - 1000000.0
+    sum := 0.0
+    cnt := 0
+    i := 0
+    for i < m {
+        v := peek_f32(h, i * 4)
+        if v > sea {
+            if v < hmin { hmin = v }
+            if v > hmax { hmax = v }
+            sum = sum + v
+            cnt = cnt + 1
+        }
+        i = i + 1
+    }
+    hi = 0.0
+    land_frac = float(cnt) / float(m)
+    if cnt > 0 && hmax > hmin { hi = (sum / float(cnt) - hmin) / (hmax - hmin) }
+}
+
+// the biggest outlets and Hack's exponent from L = 1.4 A^h (L km, A km2): about 0.6 for real basins
+func hack(n, recv, acc, cell_m, top) (js) {
+    m := n * n
+    used := []int{}
+    parts := []string{}
+    t := 0
+    for t < top {
+        best := 0 - 1
+        ba := 0.0
+        i := 0
+        for i < m {
+            if peek_i32(recv, i * 4) == i && peek_f64(acc, i * 8) > ba {
+                taken := false
+                for _, u := range used { if u == i { taken = true } }
+                if !taken {
+                    ba = peek_f64(acc, i * 8)
+                    best = i
+                }
+            }
+            i = i + 1
+        }
+        if best < 0 { break }
+        used = append(used, best)
+        a_km2 := ba * cell_m * cell_m / 1000000.0
+        l := main_stem_km(n, recv, acc, cell_m, best)
+        hk := 0.0
+        if a_km2 > 1.5 && l > 1.4 { hk = log(l / 1.4) / log(a_km2) }
+        parts = append(parts, "{\"area_km2\":" + fmt1(a_km2) + ",\"main_stem_km\":" + fmt1(l) + ",\"hack_h\":" + str(float(int(hk * 100.0 + 0.5)) / 100.0) + "}")
+        t = t + 1
+    }
+    js = "[" + join(parts, ",") + "]"
+}

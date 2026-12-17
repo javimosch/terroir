@@ -1,0 +1,160 @@
+// anonymous usage counts, after github.com/javimosch/cli-telemetry-spec (PROTOCOL.md, RECIPE.md).
+// Sent: tool, version, event (install|run|error), verb, os, arch, exit_class, ts. Never an id, argument, file, material, path, prompt or error text.
+// Every off switch is checked in tel_why() before any network code is reached; `terroir telemetry` prints the payload tel_payload() really builds.
+func tel_tool() (s) { s = "terroir" }
+
+// the verbs that count. version, guide, help, update, install, uninstall, telemetry and unknown verbs never report.
+func tel_verb() (v) {
+    v = ""
+    a := args()
+    if len(a) < 2 { return }
+    if a[1] == "gen" { v = a[1] }
+}
+
+// the semantic exit classes of cli-output-spec; terroir's plain failure (1) is a runtime failure, 100
+func tel_class(code) (c) {
+    c = 110
+    if code < 80 { c = code } else if code < 90 { c = 80 } else if code < 100 { c = 90 } else if code < 110 { c = 100 }
+}
+
+func tel_endpoint() (u) { u = env_or("TERROIR_TELEMETRY_URL", "https://grange.intrane.fr/t") }
+
+func tel_cfg_dir() (d) {
+    d = env("XDG_CONFIG_HOME")
+    if len(d) == 0 {
+        h := env("HOME")
+        if len(h) == 0 { d = ""  return }
+        d = h + "/.config"
+    }
+    d = d + "/terroir"
+}
+
+// mkdir is one level deep in machin; the config directory may not exist yet. 1 when it is writable.
+func tel_mkdir_p(d) (ok1) {
+    ok1 = 0
+    if len(d) == 0 { return }
+    parts := split(d, "/")
+    cur := ""
+    i := 0
+    for i < len(parts) {
+        if len(parts[i]) > 0 {
+            cur = cur + "/" + parts[i]
+            mkdir(cur)
+        }
+        i = i + 1
+    }
+    if write_file(d + "/.w", "1") < 0 { return }
+    remove(d + "/.w")
+    ok1 = 1
+}
+
+// DO_NOT_TRACK=0 means "do track"
+func tel_truthy(v) (y) {
+    y = 0
+    if len(v) == 0 { return }
+    if v == "0" || v == "false" || v == "off" || v == "no" { return }
+    y = 1
+}
+
+func tel_why() (r) {
+    r = "enabled"
+    if tel_truthy(env("DO_NOT_TRACK")) == 1 { r = "DO_NOT_TRACK is set"  return }
+    t := env("TERROIR_TELEMETRY")
+    if len(t) > 0 && tel_truthy(t) == 0 { r = "TERROIR_TELEMETRY is off"  return }
+    if len(env("CI")) > 0 || len(env("CONTINUOUS_INTEGRATION")) > 0 || len(env("JENKINS_URL")) > 0 || len(env("TF_BUILD")) > 0 || len(env("CIRCLECI")) > 0 { r = "CI detected"  return }
+    if len(env("GITHUB_ACTIONS")) > 0 { r = "CI detected (GitHub Actions)"  return }
+    if len(env("GITLAB_CI")) > 0 { r = "CI detected (GitLab CI)"  return }
+    if len(env("BUILDKITE")) > 0 { r = "CI detected (Buildkite)"  return }
+    d := tel_cfg_dir()
+    if len(d) == 0 { r = "no config directory (HOME unset)"  return }
+    if len(read_file(d + "/telemetry-off")) > 0 { r = "disabled by `terroir telemetry --off`" }
+}
+
+func tel_enabled() (y) {
+    y = 0
+    if tel_why() == "enabled" { y = 1 }
+}
+
+func tel_stamp() (s) { s = time_format_utc(now(), "%Y-%m-%dT%H:%M:%SZ") }
+
+// the only place a payload is made: the send and `terroir telemetry` both call it
+func tel_payload(evt, verb, class) (j) {
+    j = "{\"tool\":\"terroir\",\"version\":" + json(version()) + ",\"event\":" + json(evt) + ",\"verb\":" + json(verb) +
+        ",\"os\":\"linux\",\"arch\":\"x86_64\",\"exit_class\":" + str(class) + ",\"ts\":" + json(tel_stamp()) + "}"
+}
+
+func tel_notice_shown() (y) {
+    y = 0
+    d := tel_cfg_dir()
+    if len(d) == 0 { y = 1  return }
+    if len(read_file(d + "/telemetry-notice")) > 0 { y = 1 }
+}
+
+// disclosure on stderr, once; stdout is the data contract
+func tel_notice() {
+    if tel_notice_shown() == 1 { return }
+    d := tel_cfg_dir()
+    if tel_mkdir_p(d) == 0 { return }
+    write_file(d + "/telemetry-notice", "1")
+    eprintln("[telemetry] terroir sends anonymous usage counts: version, os/arch, which verb ran,")
+    eprintln("[telemetry] and whether it failed. No identity, arguments, file names or your data.")
+    eprintln("[telemetry] Exact payload: `terroir telemetry`. Disable: TERROIR_TELEMETRY=0 or `terroir telemetry --off`")
+}
+
+// https_post has no timeout: it races a 2 second sleep, and the caller continues either way
+func tel_post_worker(url, body, done) {
+    https_post(url, body)
+    done <- 1
+}
+
+func tel_timeout_worker(done) {
+    sleep(2000)
+    done <- 0
+}
+
+func tel_send(evt, verb, class) {
+    if tel_enabled() == 0 { return }
+    tel_notice()
+    body := tel_payload(evt, verb, class)
+    d := tel_cfg_dir()
+    if tel_mkdir_p(d) == 1 { write_file(d + "/telemetry-last", tel_stamp()) }
+    done := make(chan int)
+    go tel_post_worker(tel_endpoint(), body, done)
+    go tel_timeout_worker(done)
+    <-done
+}
+
+// call after the result is written: one event per invocation. code is the exit code (0 on success).
+func tel_report(code) {
+    verb := tel_verb()
+    if verb == "" || tel_enabled() == 0 { return }
+    class := tel_class(code)
+    d := tel_cfg_dir()
+    if len(d) > 0 && len(read_file(d + "/installed")) == 0 {
+        if tel_mkdir_p(d) == 1 { write_file(d + "/installed", tel_stamp()) }
+        tel_send("install", verb, class)
+        return
+    }
+    evt := "run"
+    if class != 0 { evt = "error" }
+    tel_send(evt, verb, class)
+}
+
+func tel_out(data) { println("{\"ok\":true,\"version\":\"1.0\",\"data\":" + data + "}") }
+
+func cmd_telemetry() {
+    only(" --off --on --reset-id ")
+    d := tel_cfg_dir()
+    if flag("off") {
+        if tel_mkdir_p(d) == 1 { write_file(d + "/telemetry-off", "1") }
+        if tel_enabled() == 1 { die(90, "cannot write the opt-out to " + d + "; use TERROIR_TELEMETRY=0, which needs no directory") }
+    } else if flag("on") {
+        if len(d) > 0 { remove(d + "/telemetry-off") }
+    }
+    why := tel_why()
+    last := "null"
+    if len(d) > 0 && len(read_file(d + "/telemetry-last")) > 0 { last = json(trim(read_file(d + "/telemetry-last"))) }
+    tel_out("{\"enabled\":" + str(why == "enabled") + ",\"reason\":" + json(why) + ",\"endpoint\":" + json(tel_endpoint()) +
+        ",\"install_id\":null,\"next_payload\":" + tel_payload("run", "telemetry", 0) +
+        ",\"disable\":\"TERROIR_TELEMETRY=0\",\"notice_shown\":" + str(tel_notice_shown() == 1) + ",\"last_sent\":" + last + "}")
+}

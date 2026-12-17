@@ -1,0 +1,37 @@
+// png: an 8-bit RGB PNG writer
+func be32(v) (b) {
+    p := alloc(4)
+    poke_u8(p, 0, (v >> 24) & 255)
+    poke_u8(p, 1, (v >> 16) & 255)
+    poke_u8(p, 2, (v >> 8) & 255)
+    poke_u8(p, 3, v & 255)
+    b = ptr_bytes(p, 4)
+    free(p)
+}
+
+func png_chunk(tag, data) (b) {
+    body := bytes_concat(bytes(tag), data)
+    b = bytes_concat(bytes_concat(be32(len(data)), body), be32(crc32(body)))
+}
+
+// rgb: w*h*3 bytes in raw memory, row 0 on top
+func write_png_rgb(path, rgb, w, h) (ok) {
+    raw := alloc(h * (w * 3 + 1))
+    y := 0
+    for y < h {
+        poke_u8(raw, y * (w * 3 + 1), 0)
+        x := 0
+        for x < w * 3 {
+            poke_u8(raw, y * (w * 3 + 1) + 1 + x, peek_u8(rgb, y * w * 3 + x))
+            x = x + 1
+        }
+        y = y + 1
+    }
+    head := bytes_concat(bytes_concat(be32(w), be32(h)), from_hex("0802000000"))
+    png := bytes_concat(from_hex("89504e470d0a1a0a"), png_chunk("IHDR", head))
+    png = bytes_concat(png, png_chunk("IDAT", zlib_compress(ptr_bytes(raw, h * (w * 3 + 1)), 6)))
+    png = bytes_concat(png, png_chunk("IEND", bytes("")))
+    free(raw)
+    ok = 0
+    if write_file_bytes(path, png) >= 0 { ok = 1 }
+}

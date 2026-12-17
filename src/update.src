@@ -1,0 +1,117 @@
+// self-update and self-install (cli-update-spec): the release publishes a fixed-name static binary and its sha256
+
+func flag(name) (on) {
+    on = false
+    a := args()
+    i := 1
+    for i < len(a) {
+        if a[i] == "--" + name { on = true }
+        i = i + 1
+    }
+}
+
+func sq(s) (q) {
+    p := s
+    if index(p, "-") == 0 { p = "./" + p }
+    q = "'" + join(split(p, "'"), "'" + bytes_str(from_hex("5c")) + "''") + "'"
+}
+
+func self_path() (p) {
+    c, out, e := exec("readlink -f /proc/$PPID/exe")
+    p = trim(out)
+    if c != 0 || p == "" { p = args()[0] }
+}
+
+func server() (u) { u = env_or("TERROIR_SERVER", "https://github.com/javimosch/terroir/releases/latest/download") }
+
+// commands that change files stop on anything they do not know
+func only(known) {
+    a := args()
+    i := 2
+    for i < len(a) {
+        if index(known, " " + a[i] + " ") < 0 { die(80, "unknown argument " + a[i] + " for " + a[1] + "; it takes:" + known) }
+        if a[i] == "--prefix" { i = i + 1 }
+        i = i + 1
+    }
+}
+
+func cmd_update() {
+    only(" --check --force ")
+    bin := self_path()
+    local := sha256_file(bin)
+    c, out, e := exec("curl -sS -L -f --max-time 30 " + sq(server() + "/terroir-linux-x86_64.sha256"))
+    if c != 0 || len(trim(out)) < 64 { die(100, "cannot read the published checksum: " + trim(e)) }
+    want := substr(trim(out), 0, 64)
+    if want == local && !flag("force") {
+        println("{\"ok\":true,\"updated\":false,\"up_to_date\":true,\"version\":" + json(version()) + "}")
+        return
+    }
+    if flag("check") {
+        println("{\"ok\":true,\"updated\":false,\"up_to_date\":false,\"local\":" + json(substr(local, 0, 12)) + ",\"remote\":" + json(substr(want, 0, 12)) + "}")
+        exit(5)
+    }
+    staged := bin + ".new-" + to_hex(rand_bytes(4))
+    c, out, e = exec("curl -sS -L -f --max-time 300 -o " + sq(staged) + " " + sq(server() + "/terroir-linux-x86_64") + " && chmod 755 " + sq(staged))
+    if c != 0 { die(90, "cannot download to " + staged + ": " + trim(e)) }
+    if sha256_file(staged) != want {
+        remove(staged)
+        die(100, "the downloaded file does not match its checksum; nothing was changed")
+    }
+    c, out, e = exec(sq(staged) + " version")
+    if c != 0 || index(out, "terroir") < 0 {
+        remove(staged)
+        die(100, "the downloaded binary does not run here; nothing was changed")
+    }
+    c, out, e = exec("cp -p " + sq(bin) + " " + sq(bin + ".bak"))
+    if c != 0 {
+        remove(staged)
+        die(90, "cannot back up " + bin + ": " + trim(e))
+    }
+    if rename(staged, bin) != 0 {
+        remove(staged)
+        die(100, "cannot replace " + bin)
+    }
+    println("{\"ok\":true,\"updated\":true,\"path\":" + json(bin) + ",\"previous\":" + json(bin + ".bak") + "}")
+}
+
+func prefix_dir() (d) {
+    d = env("HOME") + "/.local/bin"
+    a := args()
+    i := 2
+    for i < len(a) {
+        if a[i] == "--prefix" {
+            d = ""
+            if i + 1 < len(a) { d = a[i + 1] }
+        }
+        i = i + 1
+    }
+    if d == "" || index(d, "--") == 0 { die(80, "--prefix needs a directory") }
+}
+
+func cmd_install() {
+    only(" --prefix ")
+    dir := prefix_dir()
+    target := dir + "/terroir"
+    bin := self_path()
+    tmp := target + ".new-" + to_hex(rand_bytes(4))
+    c, out, e := exec("mkdir -p " + sq(dir) + " && cp " + sq(bin) + " " + sq(tmp) + " && chmod 755 " + sq(tmp) + " && mv -f " + sq(tmp) + " " + sq(target))
+    if c != 0 { die(90, "cannot write " + target + ": " + trim(e)) }
+    if index(":" + env("PATH") + ":", ":" + dir + ":") < 0 { eprintln("[install] note: " + dir + " is not on PATH") }
+    println("{\"ok\":true,\"installed\":" + json(target) + "}")
+}
+
+func cmd_uninstall() {
+    only(" --prefix ")
+    target := prefix_dir() + "/terroir"
+    c, out, e := exec("test -f " + sq(target))
+    there := c == 0
+    if there {
+        if remove(target) != 0 { die(90, "cannot remove " + target) }
+    }
+    println("{\"ok\":true,\"removed\":" + str(there) + ",\"path\":" + json(target) + "}")
+}
+
+func env_or(k, def) (v) {
+    v = env(k)
+    if len(v) == 0 { v = def }
+}
