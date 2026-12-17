@@ -15,14 +15,18 @@ layers/landcover.u8.z      zlib(n*n u8), per cell: 0 sea, 1 lake, 2 snow and ice
 layers/tree_conifer.u8.z   zlib((n/2)^2 u8), conifer tree cover 0..255 at 2 cells (64 m): the density a renderer scatters trees from
 layers/tree_broadleaf.u8.z same for broadleaf trees
 vectors/rivers.json        {"format","units":"metres","pts":"x,y,z,width","rivers":[{"order":Strahler,"pts":[[x,y,z,width],...]}]}  x east, y south, from the world's north-west corner
-preview.png                optional, `gen --look`
+vectors/settlements.json  {"format","units":"metres","settlements":[{"id","name","kind":"city|town|village|hamlet","x","y","z","pop","r" (radius of the built-up area),"rot"}]}
+vectors/roads.json         {"format","units","pts":"x,y,z","roads":[{"class":"highway|main|secondary|local","w":width m,"length_km","pts":[[x,y,z],...]}]}, routed on a 128 m grid and thinned to the turns
+vectors/bridges.json       {"bridges":[{"x","y","heading":degrees,"span":river width m,"class","w":road width m}]}, where a road crosses a river of Strahler order 2 or more
+layers/roads.u8.z          zlib((n/4)^2 u8), the road class on the 128 m grid: 0 none, 1 highway, 2 main, 3 secondary, 4 local
+preview.png                optional, `gen --look`; `look --layer height|landcover|temp|precip|trees` draws roads and settlements over any layer
 ```
 
 Rivers are polylines from a head or a confluence to the next confluence or the outlet, with the Strahler order and the width at each vertex
 (hydraulic geometry from the drainage area). Heights under rivers are the river surface.
 
 ## What is planned (not built)
-soil, tree stands for gameplay, settlements, road graph, building lots, resources, nav classes and chokepoints, world edits;
+soil, tree stands for gameplay, building lots inside settlements, resources, nav classes per cell, chokepoints and balanced start positions, region adjacency, world edits;
 the compact tile pyramid (interpolating pyramid with a 2nd-order predictor, 16 m stored and 8 m detail synthesised: spike/RESULTS.md); an `export ogworld` verb
 for Open Ground's streamer (`ogworld-1`: 2 km regions, 257 x 257 u16 posts, shared edge posts, zlib).
 
@@ -31,3 +35,10 @@ Temperature falls with height (a lapse rate, 6.5 C per km), is a little warmer o
 reservoir of moisture that a slope forces out (lift measured over a 2 km baseline, so rain follows ranges and not 30 m bumps), water refills it, and a floor of frontal rain is never lost.
 That gives wet windward flanks and a rain shadow behind a range. Land cover is decided per cell from temperature, rainfall, slope and drainage (snow below -4 C, a treeline at 1 C,
 bare rock on slopes over 42 degrees, forest by temperature and moisture with conifers cold and broadleaf warm, grass, scrub or desert when dry, wetland on flat land with big drainage).
+
+## How settlements and roads are made
+Every 128 m cell gets a suitability for living: flat ground (slope under 11 degrees), low rather than high, water within about 600 m (a river of order 2 or more), fertile land cover, not water, snow or rock.
+Settlements are placed by tier, each tier taking the best remaining places and blocking its neighbours: one city (about 60 to 120 thousand people, 20 km from anything else of its tier), towns (7 km apart,
+populations falling off like rank to the power -0.8), villages (2 km apart) and hamlets (0.8 km apart); the count scales with area (about 8 towns, 120 villages and 300 hamlets in 2,500 km2 at "normal").
+Roads are A* routes over a cost grid (slope squared, forest, scrub and wetland costs, a toll for crossing a river by its order, impassable water, rock and cliffs) that reuse existing roads at a quarter of the cost,
+so trunk routes form on their own: city and towns are joined by a minimum spanning tree (highways at the city, main roads between towns), then each village and hamlet joins the nearest connected settlement.

@@ -49,3 +49,8 @@ The temperate preset on the fitted highlands world (a 50 km Alpine-like massif, 
 | bare rock and snow | 17% | about 20-25% with glaciers |
 These are plausibility checks from published values, not a fit: there is no climate data in the repository. The rain shadow is visible (`terroir look DIR --layer precip`). Not yet checked: seasonal climate,
 temperature inversions, glaciers, soil, and the arid, tropical and boreal presets beyond a mean temperature and rainfall test.
+
+## Settlements and roads (2026-12-17): checks against what is known
+On a 30 km steppe test world (seed 5): 1 city, 3 towns, 43 villages, 108 hamlets, about 200,000 people in 900 km2 (about 220 per km2, rural Europe is roughly 100 to 200); roads 292 km, 0.3 km/km2;
+the town-to-town road is 1.2 times the straight line (real roads detour 1.2 to 1.4); 77 bridges. The settlements sit in the low, wetter valleys and the high ground is empty, which is how real settlement works
+but gives a very uneven map to play on. Not checked: rank-size over many towns, road hierarchy against real networks, building lots (not built).

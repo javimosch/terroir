@@ -1,0 +1,729 @@
+// settle: where people live and how they get about. Settlements by suitability, with spacing by tier and rank-size populations;
+// roads as least-cost paths (slope, rivers, forest, rock and water), reusing roads that already exist so trunk routes appear on their own;
+// bridges where a road crosses a river. All of it on a coarse 128 m grid: a road is a route, not a surface.
+
+type Settle struct {
+    name string
+    kind string
+    x float
+    y float
+    pop int
+    r float
+}
+
+type SettleList struct {
+    settlements []Settle
+}
+
+type Plan struct {
+    city int
+    towns int
+    villages int
+    hamlets int
+}
+
+func plan_for(density, size_km) (p) {
+    k := size_km * size_km / 2500.0
+    f := 1.0
+    if density == "sparse" { f = 0.5 }
+    if density == "dense" { f = 1.8 }
+    p = Plan{city: 1, towns: int(8.0 * k * f + 0.5), villages: int(120.0 * k * f + 0.5), hamlets: int(300.0 * k * f + 0.5)}
+    if size_km < 15.0 { p.city = 0 }
+    if p.city == 0 && p.towns < 1 { p.towns = 1 }
+}
+
+// ---------- the coarse grid ----------
+func coarse_heights(h, n, n4, out) {
+    y := 0
+    for y < n4 {
+        x := 0
+        for x < n4 {
+            s := 0.0
+            dy := 0
+            for dy < 4 {
+                dx := 0
+                for dx < 4 {
+                    s = s + peek_f32(h, ((y * 4 + dy) * n + x * 4 + dx) * 4)
+                    dx = dx + 1
+                }
+                dy = dy + 1
+            }
+            poke_f32(out, (y * n4 + x) * 4, s / 16.0)
+            x = x + 1
+        }
+        y = y + 1
+    }
+}
+
+// the largest river order in each 4 x 4 block, and 1 if any of it is lake or sea
+func coarse_water(n, n4, strahler, isriver, lake, lc, riv4, wat4, lc4) {
+    y := 0
+    for y < n4 {
+        x := 0
+        for x < n4 {
+            mo := 0
+            wt := 0
+            dy := 0
+            for dy < 4 {
+                dx := 0
+                for dx < 4 {
+                    c := (y * 4 + dy) * n + x * 4 + dx
+                    if peek_u8(isriver, c) == 1 && peek_u8(strahler, c) > mo { mo = peek_u8(strahler, c) }
+                    cl := peek_u8(lc, c)
+                    if cl == 0 || cl == 1 { wt = 1 }
+                    dx = dx + 1
+                }
+                dy = dy + 1
+            }
+            poke_u8(riv4, y * n4 + x, mo)
+            poke_u8(wat4, y * n4 + x, wt)
+            poke_u8(lc4, y * n4 + x, peek_u8(lc, (y * 4 + 2) * n + x * 4 + 2))
+            x = x + 1
+        }
+        y = y + 1
+    }
+}
+
+func slope_deg_at(h4, n4, cell4, x, y) (d) {
+    xm := x - 1
+    xp := x + 1
+    ym := y - 1
+    yp := y + 1
+    if xm < 0 { xm = 0 }
+    if ym < 0 { ym = 0 }
+    if xp > n4 - 1 { xp = n4 - 1 }
+    if yp > n4 - 1 { yp = n4 - 1 }
+    gx := (peek_f32(h4, (y * n4 + xp) * 4) - peek_f32(h4, (y * n4 + xm) * 4)) / (float(xp - xm) * cell4)
+    gy := (peek_f32(h4, (yp * n4 + x) * 4) - peek_f32(h4, (ym * n4 + x) * 4)) / (float(yp - ym) * cell4)
+    g := sqrt(gx * gx + gy * gy)
+    d = asin(g / sqrt(1.0 + g * g)) * 57.29577951308232
+}
+
+func cover_fertility(c) (f) {
+    f = 0.5
+    if c == 8 || c == 7 || c == 6 { f = 1.0 }
+    if c == 5 { f = 0.6 }
+    if c == 9 { f = 0.4 }
+    if c == 10 { f = 0.08 }
+    if c == 4 { f = 0.1 }
+    if c == 11 { f = 0.15 }
+    if c <= 3 { f = 0.0 }
+}
+
+// suitability 0..1 of every coarse cell for a settlement
+func suitability(h4, n4, cell4, sea, hmin, hmax, riv4, wat4, lc4, out) {
+    y := 0
+    for y < n4 {
+        x := 0
+        for x < n4 {
+            c := y * n4 + x
+            s := 0.0
+            fert := cover_fertility(peek_u8(lc4, c))
+            if fert > 0.0 && peek_u8(wat4, c) == 0 && x > 8 && y > 8 && x < n4 - 8 && y < n4 - 8 {
+                sl := slope_deg_at(h4, n4, cell4, x, y)
+                flat := 1.0 - smoothstep(2.0, 11.0, sl)
+                t := clampf((peek_f32(h4, c * 4) - sea - hmin) / (hmax - hmin + 1.0), 0.0, 1.0)
+                elev := 1.0 - 0.55 * t
+                // water within about 600 m: a river of order 2 or more, or a lake
+                near := 0.55
+                dy := 0 - 5
+                for dy <= 5 {
+                    dx := 0 - 5
+                    for dx <= 5 {
+                        xx := x + dx
+                        yy := y + dy
+                        if xx >= 0 && yy >= 0 && xx < n4 && yy < n4 {
+                            if peek_u8(riv4, yy * n4 + xx) >= 2 { near = 1.0 }
+                        }
+                        dx = dx + 1
+                    }
+                    dy = dy + 1
+                }
+                s = flat * elev * near * fert
+            }
+            poke_f32(out, c * 4, s)
+            x = x + 1
+        }
+        y = y + 1
+    }
+}
+
+// box blur, radius r cells, two passes (rows then columns)
+func blur(src, n4, r, tmp, dst) {
+    y := 0
+    for y < n4 {
+        x := 0
+        for x < n4 {
+            s := 0.0
+            k := 0 - r
+            cnt := 0
+            for k <= r {
+                xx := x + k
+                if xx >= 0 && xx < n4 {
+                    s = s + peek_f32(src, (y * n4 + xx) * 4)
+                    cnt = cnt + 1
+                }
+                k = k + 1
+            }
+            poke_f32(tmp, (y * n4 + x) * 4, s / float(cnt))
+            x = x + 1
+        }
+        y = y + 1
+    }
+    y = 0
+    for y < n4 {
+        x := 0
+        for x < n4 {
+            s := 0.0
+            k := 0 - r
+            cnt := 0
+            for k <= r {
+                yy := y + k
+                if yy >= 0 && yy < n4 {
+                    s = s + peek_f32(tmp, (yy * n4 + x) * 4)
+                    cnt = cnt + 1
+                }
+                k = k + 1
+            }
+            poke_f32(dst, (y * n4 + x) * 4, s / float(cnt))
+            x = x + 1
+        }
+        y = y + 1
+    }
+}
+
+// ---------- names ----------
+func settle_name(seed, idx) (s) {
+    a := []string{"Zel", "Mir", "Os", "Kel", "Ber", "Var", "Hal", "Dor", "Wen", "Tal", "Rav", "Lun", "Gar", "Ost", "Vel", "Bran", "Kor", "Sil", "Man", "Fen"}
+    b := []string{"mont", "ich", "unde", "ova", "stein", "dorf", "ten", "vik", "grad", "heim", "burg", "wald", "mar", "ska", "ley", "ton", "brook", "cest"}
+    i := int(hash2(idx, 3, seed + 401) * float(len(a)))
+    j := int(hash2(idx, 7, seed + 409) * float(len(b)))
+    if i >= len(a) { i = len(a) - 1 }
+    if j >= len(b) { j = len(b) - 1 }
+    s = a[i] + b[j]
+}
+
+func kind_name(k) (s) {
+    s = "hamlet"
+    if k == 0 { s = "city" }
+    if k == 1 { s = "town" }
+    if k == 2 { s = "village" }
+}
+
+func kind_sep_m(k) (d) {
+    d = 1000.0
+    if k == 0 { d = 20000.0 }
+    if k == 1 { d = 7000.0 }
+    if k == 2 { d = 2000.0 }
+    if k == 3 { d = 800.0 }
+}
+
+func kind_radius_m(k, pop) (r) {
+    r = 60.0
+    if k == 0 { r = 900.0 + float(pop) * 0.015 }
+    if k == 1 { r = 350.0 + float(pop) * 0.03 }
+    if k == 2 { r = 120.0 + float(pop) * 0.12 }
+}
+
+// mark a disc of radius rc cells blocked in blocked[k]
+func block_disc(blocked, n4, cx, cy, rc) {
+    y := cy - rc
+    for y <= cy + rc {
+        x := cx - rc
+        for x <= cx + rc {
+            if x >= 0 && y >= 0 && x < n4 && y < n4 {
+                if (x - cx) * (x - cx) + (y - cy) * (y - cy) <= rc * rc { poke_u8(blocked, y * n4 + x, 1) }
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+}
+
+// place the settlements, tier by tier. Returns the list and, for each, the coarse cell
+func place_settlements(n4, cell4, seed, plan, s_flat, s_city, s_town, s_vill, cells) (list) {
+    list = []Settle{}
+    blocked := []int{alloc(n4 * n4), alloc(n4 * n4), alloc(n4 * n4), alloc(n4 * n4)}
+    counts := []int{plan.city, plan.towns, plan.villages, plan.hamlets}
+    src := []int{s_city, s_town, s_vill, s_flat}
+    popidx := 0
+    k := 0
+    for k < 4 {
+        placed := 0
+        for placed < counts[k] {
+            best := 0 - 1
+            bs := 0.0
+            i := 0
+            for i < n4 * n4 {
+                if peek_u8(blocked[k], i) == 0 {
+                    v := peek_f32(src[k], i * 4)
+                    // a little per-cell randomness so equal places do not always lose to the first in scan order
+                    v = v * (0.92 + 0.16 * hash2(i % n4, i / n4, seed + 421 + k))
+                    if v > bs {
+                        bs = v
+                        best = i
+                    }
+                }
+                i = i + 1
+            }
+            if best < 0 || bs < 0.02 { break }
+            cx := best % n4
+            cy := best / n4
+            pop := 40 + int(hash2(popidx, 5, seed + 431) * 110.0)
+            if k == 0 { pop = 60000 + int(hash2(popidx, 5, seed + 431) * 60000.0) }
+            if k == 1 { pop = int(14000.0 / pow(float(placed + 1), 0.8) * (0.8 + 0.4 * hash2(popidx, 5, seed + 431))) }
+            if k == 2 { pop = 350 + int(hash2(popidx, 5, seed + 431) * 1200.0) }
+            list = append(list, Settle{name: settle_name(seed, popidx), kind: kind_name(k), x: (float(cx) + 0.5) * cell4, y: (float(cy) + 0.5) * cell4, pop: pop, r: kind_radius_m(k, pop)})
+            cells = append(cells, best)
+            popidx = popidx + 1
+            j := k
+            for j < 4 {
+                block_disc(blocked[j], n4, cx, cy, int(kind_sep_m(j) / cell4))
+                j = j + 1
+            }
+            placed = placed + 1
+        }
+        k = k + 1
+    }
+    for _, b := range blocked { free(b) }
+}
+
+// ---------- roads ----------
+// travel cost of a coarse cell for a road. 1 = flat open ground
+func road_cost(sl, cls, rv, wt, onroad) (c) {
+    c = 1.0 + 0.09 * sl * sl
+    if sl > 24.0 || wt == 1 || cls == 3 || cls == 2 { c = 1000000.0 } else {
+        if cls == 5 || cls == 6 || cls == 7 { c = c * 1.35 }
+        if cls == 9 { c = c * 1.15 }
+        if cls == 11 { c = c * 4.0 }
+        if rv >= 4 { c = c + 60.0 } else if rv == 3 { c = c + 26.0 } else if rv == 2 { c = c + 9.0 } else if rv == 1 { c = c + 1.5 }
+        if onroad > 0 { c = c * 0.25 }
+    }
+}
+
+// A* between two coarse cells over the cost grid. Returns the path as cell indices, source first, empty when there is none.
+// cost: f32 per cell; g, parent: scratch
+func astar(n4, cost, road, src, dst, g, parent, closed) (path) {
+    path = []int{}
+    m := n4 * n4
+    i := 0
+    for i < m {
+        poke_f32(g, i * 4, 1000000000.0)
+        poke_u8(closed, i, 0)
+        i = i + 1
+    }
+    hp := hp_new(m * 4)
+    poke_f32(g, src * 4, 0.0)
+    poke_i32(parent, src * 4, 0 - 1)
+    dx0 := dst % n4
+    dy0 := dst / n4
+    hp_push(hp, 0.0, src)
+    found := false
+    dxs := []int{1, 0 - 1, 0, 0, 1, 1, 0 - 1, 0 - 1}
+    dys := []int{0, 0, 1, 0 - 1, 1, 0 - 1, 1, 0 - 1}
+    for peek_i64(hp, 0) > 0 {
+        c, key := hp_pop(hp)
+        if peek_u8(closed, c) == 1 { continue }
+        poke_u8(closed, c, 1)
+        if c == dst {
+            found = true
+            break
+        }
+        cx := c % n4
+        cy := c / n4
+        d := 0
+        for d < 8 {
+            nx := cx + dxs[d]
+            ny := cy + dys[d]
+            if nx >= 0 && nx < n4 && ny >= 0 && ny < n4 {
+                nb := ny * n4 + nx
+                if peek_u8(closed, nb) == 0 {
+                    cn := peek_f32(cost, nb * 4)
+                    if cn < 100000.0 {
+                        step := 1.0
+                        if d >= 4 { step = 1.41421356 }
+                        rc := cn
+                        if peek_u8(road, nb) > 0 { rc = cn * 0.25 }
+                        ng := peek_f32(g, c * 4) + step * 0.5 * (rc + peek_f32(cost, c * 4) * 1.0)
+                        if ng < peek_f32(g, nb * 4) {
+                            poke_f32(g, nb * 4, ng)
+                            poke_i32(parent, nb * 4, c)
+                            hx := float(nx - dx0)
+                            hy := float(ny - dy0)
+                            hp_push(hp, ng + 0.25 * sqrt(hx * hx + hy * hy), nb)
+                        }
+                    }
+                }
+            }
+            d = d + 1
+        }
+    }
+    free(hp)
+    if !found { return }
+    rev := []int{}
+    c := dst
+    for c >= 0 {
+        rev = append(rev, c)
+        c = peek_i32(parent, c * 4)
+    }
+    k := len(rev) - 1
+    for k >= 0 {
+        path = append(path, rev[k])
+        k = k - 1
+    }
+}
+
+func road_class_name(c) (s) {
+    s = "local"
+    if c == 1 { s = "highway" }
+    if c == 2 { s = "main" }
+    if c == 3 { s = "secondary" }
+}
+
+func road_width(c) (w) {
+    w = 4.0
+    if c == 1 { w = 12.0 }
+    if c == 2 { w = 8.0 }
+    if c == 3 { w = 6.0 }
+}
+
+func river_span(order) (w) {
+    w = 4.0
+    if order == 2 { w = 8.0 }
+    if order == 3 { w = 16.0 }
+    if order >= 4 { w = 30.0 + float(order - 4) * 12.0 }
+}
+
+func fmt0(v) (s) { s = str(float(int(v * 10.0 + 0.5)) / 10.0) }
+
+// one road: write its cells into the road mask; returns its JSON, its length in km, and its bridges (a count and JSON objects joined by commas)
+func road_json(path, n4, cell4, h4, riv4, cls, road) (js, km, nb, bj) {
+    pts := []string{}
+    bparts := []string{}
+    km = 0.0
+    nb = 0
+    prevd := 0 - 99
+    inriver := false
+    k := 0
+    for k < len(path) {
+        c := path[k]
+        x := c % n4
+        y := c / n4
+        if peek_u8(road, c) == 0 || cls < peek_u8(road, c) { poke_u8(road, c, cls) }
+        if k > 0 {
+            p := path[k - 1]
+            dx := x - p % n4
+            dy := y - p / n4
+            km = km + cell4 * sqrt(float(dx * dx + dy * dy)) / 1000.0
+        }
+        // keep a point where the direction changes, at the ends, and every 8 cells on a straight run
+        keep := k == 0 || k == len(path) - 1
+        d := 0
+        if k > 0 {
+            p := path[k - 1]
+            d = (x - p % n4 + 1) * 3 + (y - p / n4 + 1)
+            if d != prevd { keep = true }
+            prevd = d
+        }
+        if k % 8 == 0 { keep = true }
+        if keep { pts = append(pts, "[" + fmt0((float(x) + 0.5) * cell4) + "," + fmt0((float(y) + 0.5) * cell4) + "," + fmt0(peek_f32(h4, c * 4)) + "]") }
+        o := peek_u8(riv4, c)
+        if o >= 2 && !inriver {
+            inriver = true
+            nb = nb + 1
+            hd := 0.0
+            if k > 0 {
+                p := path[k - 1]
+                hd = float(int(atan2deg(float(y - p / n4), float(x - p % n4))))
+            }
+            bparts = append(bparts, "{\"x\":" + fmt0((float(x) + 0.5) * cell4) + ",\"y\":" + fmt0((float(y) + 0.5) * cell4) + ",\"heading\":" + str(hd) + ",\"span\":" + fmt0(river_span(o)) + ",\"class\":" + json(road_class_name(cls)) + ",\"w\":" + fmt0(road_width(cls)) + "}")
+        }
+        if o < 2 { inriver = false }
+        k = k + 1
+    }
+    bj = join(bparts, ",")
+    js = "{\"class\":" + json(road_class_name(cls)) + ",\"w\":" + fmt0(road_width(cls)) + ",\"length_km\":" + fmt0(km) + ",\"pts\":[" + join(pts, ",") + "]}"
+}
+
+// heading in degrees, 0..360, from a vector (dy, dx) with y down: a cheap atan2 through asin on the unit vector
+func atan2deg(dy, dx) (d) {
+    l := sqrt(dx * dx + dy * dy)
+    d = 0.0
+    if l > 0.0 {
+        a := asin(clampf(dy / l, 0.0 - 1.0, 1.0)) * 57.29577951308232
+        if dx >= 0.0 { d = a } else { d = 180.0 - a }
+        if d < 0.0 { d = d + 360.0 }
+    }
+}
+
+func dist_cells(a, b, n4) (d) {
+    dx := float(a % n4 - b % n4)
+    dy := float(a / n4 - b / n4)
+    d = sqrt(dx * dx + dy * dy)
+}
+
+// the whole network. Returns settlements.json text, the roads and bridges, statistics, and the road mask (coarse, one byte: 0 none, 1 highway, 2 main, 3 secondary, 4 local)
+func build_network(h, n, cell_m, sea, strahler, isriver, lake, lc, seed, density, size_km) (sj, rj, bj, stats, road, n4) {
+    n4 = n / 4
+    cell4 := cell_m * 4.0
+    m4 := n4 * n4
+    h4 := alloc(m4 * 4)
+    riv4 := alloc(m4)
+    wat4 := alloc(m4)
+    lc4 := alloc(m4)
+    coarse_heights(h, n, n4, h4)
+    coarse_water(n, n4, strahler, isriver, lake, lc, riv4, wat4, lc4)
+    hmin := 1000000.0
+    hmax := 0.0 - 1000000.0
+    i := 0
+    for i < m4 {
+        v := peek_f32(h4, i * 4)
+        if v > sea {
+            if v < hmin { hmin = v }
+            if v > hmax { hmax = v }
+        }
+        i = i + 1
+    }
+    sa := alloc(m4 * 4)
+    tmp := alloc(m4 * 4)
+    s_city := alloc(m4 * 4)
+    s_town := alloc(m4 * 4)
+    s_vill := alloc(m4 * 4)
+    suitability(h4, n4, cell4, sea, hmin - sea, hmax - sea, riv4, wat4, lc4, sa)
+    blur(sa, n4, 16, tmp, s_city)
+    blur(sa, n4, 8, tmp, s_town)
+    blur(sa, n4, 3, tmp, s_vill)
+    // keep the big places well in from the map edge: the edge is where the land is cut off, and a city there has no hinterland
+    i = 0
+    for i < m4 {
+        ex := i % n4
+        ey := i / n4
+        ed := ex
+        if ey < ed { ed = ey }
+        if n4 - 1 - ex < ed { ed = n4 - 1 - ex }
+        if n4 - 1 - ey < ed { ed = n4 - 1 - ey }
+        poke_f32(s_city, i * 4, peek_f32(s_city, i * 4) * smoothstep(10.0, 45.0, float(ed)))
+        poke_f32(s_town, i * 4, peek_f32(s_town, i * 4) * smoothstep(8.0, 30.0, float(ed)))
+        poke_f32(s_vill, i * 4, peek_f32(s_vill, i * 4) * smoothstep(4.0, 16.0, float(ed)))
+        i = i + 1
+    }
+    plan := plan_for(density, size_km)
+    cells := []int{}
+    list := place_settlements(n4, cell4, seed, plan, sa, s_city, s_town, s_vill, cells)
+    // place_settlements fills `cells` inside, but slices are by value: recompute the cell of each settlement from its position
+    cells = []int{}
+    for _, st := range list { cells = append(cells, int(st.y / cell4) * n4 + int(st.x / cell4)) }
+    // road costs
+    cost := alloc(m4 * 4)
+    i = 0
+    for i < m4 {
+        sl := slope_deg_at(h4, n4, cell4, i % n4, i / n4)
+        cv := road_cost(sl, peek_u8(lc4, i), peek_u8(riv4, i), peek_u8(wat4, i), 0)
+        // roads do not run along the map edge: the world does not end there, so nothing connects there
+        ex := i % n4
+        ey := i / n4
+        if cv < 100000.0 && (ex < 6 || ey < 6 || ex > n4 - 7 || ey > n4 - 7) { cv = cv * 4.0 }
+        poke_f32(cost, i * 4, cv)
+        i = i + 1
+    }
+    road = alloc(m4)
+    g := alloc(m4 * 4)
+    parent := alloc(m4 * 4)
+    closed := alloc(m4)
+    rparts := []string{}
+    bparts := []string{}
+    km_by := make([]float, 5)
+    nroads := 0
+    nbr := 0
+    detour := 0.0
+    ndet := 0
+    ns := len(list)
+    connected := make([]int, ns)
+    // 0: city and towns, joined by a minimum spanning tree, the edges at the city being highways
+    big := []int{}
+    k := 0
+    for k < ns {
+        if list[k].kind == "city" || list[k].kind == "town" { big = append(big, k) }
+        k = k + 1
+    }
+    if len(big) > 0 { connected[big[0]] = 1 }
+    inside := 1
+    for inside < len(big) {
+        bi := 0 - 1
+        bj2 := 0 - 1
+        bd := 1000000000.0
+        a := 0
+        for a < len(big) {
+            if connected[big[a]] == 1 {
+                b := 0
+                for b < len(big) {
+                    if connected[big[b]] == 0 {
+                        d := dist_cells(cells[big[a]], cells[big[b]], n4)
+                        if d < bd {
+                            bd = d
+                            bi = big[a]
+                            bj2 = big[b]
+                        }
+                    }
+                    b = b + 1
+                }
+            }
+            a = a + 1
+        }
+        if bj2 < 0 { break }
+        connected[bj2] = 1
+        inside = inside + 1
+        cls := 2
+        if list[bi].kind == "city" || list[bj2].kind == "city" { cls = 1 }
+        path := astar(n4, cost, road, cells[bi], cells[bj2], g, parent, closed)
+        if len(path) > 1 {
+            js2, kmr, nb2, bj3 := road_json(path, n4, cell4, h4, riv4, cls, road)
+            rparts = append(rparts, js2)
+            if len(bj3) > 0 { bparts = append(bparts, bj3) }
+            km_by[cls] = km_by[cls] + kmr
+            nroads = nroads + 1
+            nbr = nbr + nb2
+            detour = detour + kmr * 1000.0 / (dist_cells(cells[bi], cells[bj2], n4) * cell4)
+            ndet = ndet + 1
+        }
+    }
+    // 1: villages, then hamlets: each joins the nearest settlement of a higher tier or an earlier village that is already connected
+    tier := 2
+    for tier <= 3 {
+        pending := []int{}
+        k = 0
+        for k < ns {
+            if (tier == 2 && list[k].kind == "village") || (tier == 3 && list[k].kind == "hamlet") { pending = append(pending, k) }
+            k = k + 1
+        }
+        left := len(pending)
+        done := make([]int, ns)
+        for left > 0 {
+            bi := 0 - 1
+            bj2 := 0 - 1
+            bd := 1000000000.0
+            a := 0
+            for a < len(pending) {
+                pa := pending[a]
+                if done[pa] == 0 {
+                    b := 0
+                    for b < ns {
+                        okb := connected[b] == 1 && b != pa
+                        if okb {
+                            d := dist_cells(cells[pa], cells[b], n4)
+                            if d < bd {
+                                bd = d
+                                bi = pa
+                                bj2 = b
+                            }
+                        }
+                        b = b + 1
+                    }
+                }
+                a = a + 1
+            }
+            if bi < 0 { break }
+            done[bi] = 1
+            left = left - 1
+            connected[bi] = 1
+            cls := 3
+            if tier == 3 { cls = 4 }
+            path := astar(n4, cost, road, cells[bi], cells[bj2], g, parent, closed)
+            if len(path) > 1 {
+                js2, kmr, nb2, bj3 := road_json(path, n4, cell4, h4, riv4, cls, road)
+                rparts = append(rparts, js2)
+                if len(bj3) > 0 { bparts = append(bparts, bj3) }
+                km_by[cls] = km_by[cls] + kmr
+                nroads = nroads + 1
+                nbr = nbr + nb2
+            }
+        }
+        tier = tier + 1
+    }
+    // settlements
+    sparts := []string{}
+    pop := 0
+    counts := make([]int, 4)
+    k = 0
+    for k < ns {
+        st := list[k]
+        pop = pop + st.pop
+        if st.kind == "city" { counts[0] = counts[0] + 1 } else if st.kind == "town" { counts[1] = counts[1] + 1 } else if st.kind == "village" { counts[2] = counts[2] + 1 } else { counts[3] = counts[3] + 1 }
+        rot := hash2(k, 9, seed + 443) * 360.0
+        sparts = append(sparts, "{\"id\":\"s" + str(1000 + k) + "\",\"name\":" + json(st.name) + ",\"kind\":" + json(st.kind) + ",\"x\":" + fmt0(st.x) + ",\"y\":" + fmt0(st.y) + ",\"z\":" + fmt0(peek_f32(h4, cells[k] * 4)) + ",\"pop\":" + str(st.pop) + ",\"r\":" + fmt0(st.r) + ",\"rot\":" + fmt0(rot) + "}")
+        k = k + 1
+    }
+    sj = "{\"format\":\"terroir-settlements-0\",\"units\":\"metres\",\"settlements\":[" + join(sparts, ",") + "]}"
+    rj = "{\"format\":\"terroir-roads-0\",\"units\":\"metres\",\"pts\":\"x,y,z\",\"roads\":[" + join(rparts, ",") + "]}"
+    bj = "[" + join(bparts, ",") + "]"
+    dm := 0.0
+    if ndet > 0 { dm = detour / float(ndet) }
+    area := size_km * size_km
+    stats = "{\"settlements\":{\"city\":" + str(counts[0]) + ",\"town\":" + str(counts[1]) + ",\"village\":" + str(counts[2]) + ",\"hamlet\":" + str(counts[3]) + ",\"population\":" + str(pop) + "},\"roads\":{\"count\":" + str(nroads) + ",\"length_km\":{\"highway\":" + fmt0(km_by[1]) + ",\"main\":" + fmt0(km_by[2]) + ",\"secondary\":" + fmt0(km_by[3]) + ",\"local\":" + fmt0(km_by[4]) + "},\"density_km_per_km2\":" + fmt0((km_by[1] + km_by[2] + km_by[3] + km_by[4]) / area) + ",\"bridges\":" + str(nbr) + ",\"town_detour_factor\":" + fmt0(dm) + "}}"
+    free(h4)
+    free(riv4)
+    free(wat4)
+    free(lc4)
+    free(sa)
+    free(tmp)
+    free(s_city)
+    free(s_town)
+    free(s_vill)
+    free(cost)
+    free(g)
+    free(parent)
+    free(closed)
+}
+
+// roads and settlements over a rendered preview: a dot per coarse road cell, a disc per settlement
+func draw_overlay(rgb, n, cell_m, road, n4, slist) {
+    i := 0
+    for i < n4 * n4 {
+        c := peek_u8(road, i)
+        if c > 0 {
+            cx := (i % n4) * 4 + 2
+            cy := (i / n4) * 4 + 2
+            r := 205.0
+            g := 120.0
+            b := 40.0
+            rad := 1
+            if c >= 3 {
+                r = 150.0
+                g = 90.0
+                b = 40.0
+                rad = 0
+            }
+            if c == 1 { rad = 2 }
+            dy := 0 - rad
+            for dy <= rad {
+                dx := 0 - rad
+                for dx <= rad {
+                    put(rgb, n, cx + dx, cy + dy, r, g, b)
+                    dx = dx + 1
+                }
+                dy = dy + 1
+            }
+        }
+        i = i + 1
+    }
+    for _, st := range slist {
+        px := int(st.x / cell_m)
+        py := int(st.y / cell_m)
+        rad := 2
+        if st.kind == "city" { rad = 8 }
+        if st.kind == "town" { rad = 5 }
+        if st.kind == "village" { rad = 3 }
+        dy := 0 - rad
+        for dy <= rad {
+            dx := 0 - rad
+            for dx <= rad {
+                if dx * dx + dy * dy <= rad * rad {
+                    edge := dx * dx + dy * dy > (rad - 1) * (rad - 1)
+                    if edge { put(rgb, n, px + dx, py + dy, 20.0, 20.0, 20.0) } else { put(rgb, n, px + dx, py + dy, 235.0, 60.0, 50.0) }
+                }
+                dx = dx + 1
+            }
+            dy = dy + 1
+        }
+    }
+}

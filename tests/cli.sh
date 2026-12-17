@@ -49,6 +49,30 @@ import json;b=json.load(open(\"o_boreal\"))[\"data\"][\"climate\"][\"stats\"][\"
 ok "unknown climate" '[ $(code gen --out x --climate moon) = 85 ]'
 ok "bad wind" '[ $(code gen --out x --wind Q) = 85 ]'
 ok "bad layer" '[ $(code look w_highlands --layer fog) = 85 ]'
+# settlements and roads
+ok "the same seed gives the same settlements and roads" 'cmp -s w_highlands/vectors/settlements.json w_again/vectors/settlements.json && cmp -s w_highlands/vectors/roads.json w_again/vectors/roads.json'
+"$B" gen --archetype steppe --size 12 --iterations 12 --settlements dense --out w_dense >o_dense
+"$B" gen --archetype steppe --size 12 --iterations 12 --settlements sparse --out w_sparse >o_sparse
+ok "settlements, roads and bridges are written and consistent" 'python3 -c "
+import json,zlib
+w=json.load(open(\"w_dense/world.json\"));size=w[\"size_m\"]
+s=json.load(open(\"w_dense/vectors/settlements.json\"))[\"settlements\"]
+assert len(s)>=3 and all(0<=x[\"x\"]<=size and 0<=x[\"y\"]<=size for x in s) and all(x[\"kind\"] in (\"city\",\"town\",\"village\",\"hamlet\") for x in s)
+assert len({x[\"name\"]+x[\"kind\"]+str(x[\"x\"]) for x in s})==len(s)
+r=json.load(open(\"w_dense/vectors/roads.json\"))[\"roads\"]
+assert len(r)>=1 and all(x[\"class\"] in (\"highway\",\"main\",\"secondary\",\"local\") and len(x[\"pts\"])>=2 and all(len(p)==3 for p in x[\"pts\"]) for x in r)
+b=json.load(open(\"w_dense/vectors/bridges.json\"))[\"bridges\"]
+assert all(0<=x[\"x\"]<=size and x[\"span\"]>0 and 0<=x[\"heading\"]<=360 for x in b)
+n4=w[\"n\"]//4;m=zlib.decompress(open(\"w_dense/layers/roads.u8.z\",\"rb\").read());assert len(m)==n4*n4 and max(m)<=4"'
+ok "settlement statistics are printed and stored" 'python3 -c "
+import json;d=json.load(open(\"o_dense\"))[\"data\"][\"settlements\"];assert d[\"settlements\"][\"hamlet\"]>=0 and d[\"roads\"][\"count\"]>=1
+w=json.load(open(\"w_dense/world.json\"));assert w[\"settlement_stats\"][\"roads\"][\"count\"]==d[\"roads\"][\"count\"]"'
+ok "dense has more settlements than sparse" 'python3 -c "
+import json
+def n(f):
+    s=json.load(open(f))[\"data\"][\"settlements\"][\"settlements\"];return s[\"town\"]+s[\"village\"]+s[\"hamlet\"]+s[\"city\"]
+assert n(\"o_dense\")>n(\"o_sparse\"),(n(\"o_dense\"),n(\"o_sparse\"))"'
+ok "bad settlement density" '[ $(code gen --out x --settlements crowded) = 85 ]'
 ok "archetypes lists three" '"$B" archetypes | python3 -c "import json,sys;assert len(json.load(sys.stdin)[\"data\"])==3"'
 ok "unknown verb" '[ $(code frob) = 80 ]'
 ok "gen needs --out" '[ $(code gen --size 4) = 80 ]'
