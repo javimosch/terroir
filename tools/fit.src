@@ -11,6 +11,8 @@ type Target struct {
     hack float
     span float
     rb float
+    sinu float
+    strp float
 }
 
 type Job struct {
@@ -48,10 +50,14 @@ func score(js, tg) (loss, summary) {
     hk := (num(js, ".data.stats.hack[0].hack_h") + num(js, ".data.stats.hack[1].hack_h") + num(js, ".data.stats.hack[2].hack_h")) / 3.0
     sp := num(js, ".data.stats.height_m[1]") - num(js, ".data.stats.height_m[0]")
     rb := num(js, ".data.stats.rivers.bifurcation_ratio")
+    si := num(js, ".data.stats.rivers.sinuosity")
+    sp2 := num(js, ".data.stats.rivers.straight_percent")
     loss = 2.0 * absf(sl - tg.slope) / tg.slope + 1.0 * absf(p9 - tg.p95) / tg.p95 + 1.5 * absf(hi - tg.hi) / 0.08 + 1.0 * absf(de - tg.dens) / tg.dens + 1.0 * absf(hk - tg.hack) / 0.08 + 1.0 * absf(sp - tg.span) / tg.span
     if tg.rb > 0.0 { loss = loss + 0.5 * absf(rb - tg.rb) / 1.5 }
+    // winding rivers and few long straight runs: the square-grid artefact the other statistics cannot see
+    if tg.sinu > 0.0 { loss = loss + 1.0 * absf(si - tg.sinu) / 0.08 + 1.5 * absf(sp2 - tg.strp) / 4.0 }
     if sl == 0.0 { loss = 1000000.0 }
-    summary = "slope " + str(sl) + "/" + str(p9) + " HI " + str(hi) + " dens " + str(de) + " hack " + str(float(int(hk * 100.0 + 0.5)) / 100.0) + " span " + str(int(sp)) + " Rb " + str(rb)
+    summary = "slope " + str(sl) + "/" + str(p9) + " HI " + str(hi) + " dens " + str(de) + " hack " + str(float(int(hk * 100.0 + 0.5)) / 100.0) + " span " + str(int(sp)) + " Rb " + str(rb) + " sinu " + str(si) + " straight% " + str(sp2)
 }
 
 func worker(jobs, out) {
@@ -154,18 +160,19 @@ func main() {
         i = i + 2
     }
     tg := Target{slope: num(ref, ".stats.slope_deg.mean"), p95: num(ref, ".stats.slope_deg.p95"), hi: num(ref, ".stats.hypsometric_integral"), dens: num(ref, ".stats.rivers.drainage_density_km_per_km2"),
-        hack: (num(ref, ".stats.hack[0].hack_h") + num(ref, ".stats.hack[1].hack_h") + num(ref, ".stats.hack[2].hack_h")) / 3.0, span: num(ref, ".stats.height_m[1]") - num(ref, ".stats.height_m[0]"), rb: num(ref, ".stats.rivers.bifurcation_ratio")}
+        hack: (num(ref, ".stats.hack[0].hack_h") + num(ref, ".stats.hack[1].hack_h") + num(ref, ".stats.hack[2].hack_h")) / 3.0, span: num(ref, ".stats.height_m[1]") - num(ref, ".stats.height_m[0]"), rb: num(ref, ".stats.rivers.bifurcation_ratio"), sinu: num(ref, ".stats.rivers.sinuosity"), strp: num(ref, ".stats.rivers.straight_percent")}
     if tg.rb > 8.0 { tg.rb = 0.0 }
     if tg.slope == 0.0 {
         eprintln("the reference has no slope statistics: " + a[2])
         exit(2)
     }
     println("target: slope " + str(tg.slope) + "/" + str(tg.p95) + " HI " + str(tg.hi) + " density " + str(tg.dens) + " hack " + str(tg.hack) + " span " + str(int(tg.span)) + " Rb " + str(tg.rb))
-    lo := []float{500.0, 0.005, 0.02, 1.0, 0.1, 0.02, 0.3, 0.0, 0.3, 0.4, 40.0}
+    lo := []float{100.0, 0.005, 0.02, 1.0, 0.1, 0.02, 0.3, 0.0, 0.3, 0.4, 40.0}
     hi := []float{6000.0, 0.5, 0.25, 8.0, 3.0, 0.6, 2.0, 12.0, 1.3, 3.0, 140.0}
     best := []float{4757.97, 0.0634282, 0.121824, 4.0, 2.17618, 0.052206, 0.538184, 7.0, 0.62, 0.578349, 78.0}
-    if arch == "steppe" { best[0] = 450.0 }
-    if arch == "coast" { best[0] = 1200.0 }
+    if arch == "highlands" { best = []float{3867.8, 0.135002, 0.25, 7.0, 3.0, 0.0305538, 0.538184, 2.0, 0.62, 0.522814, 45.0} }
+    if arch == "steppe" { best = []float{450.0, 0.05, 0.2, 4.0, 1.0, 0.18, 0.8, 0.0, 0.62, 1.25, 80.0} }
+    if arch == "coast" { best = []float{1200.0, 0.05, 0.2, 4.0, 1.0, 0.18, 0.8, 0.0, 0.62, 1.25, 80.0} }
     base := "TERROIR_TELEMETRY=0 " + sq(bin) + " gen --archetype " + arch + " --size " + size
     tmp := "/tmp/terroir-fit-" + str(now())
     state := 12345

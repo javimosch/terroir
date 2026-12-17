@@ -221,6 +221,7 @@ func stats_json(h, w, nt) (js) {
     hi, lf, hmin, hmax := hypsometric(h, w.n, w.sea)
     counts := make([]int, 12)
     rj, nseg, len_km := river_json(h, w.n, nt.recv, nt.acc, w.cell_m, nt.isriver, nt.strahler, nt.indeg, counts)
+    sinu, strp := river_shape(w.n, nt.recv, nt.isriver, nt.indeg, w.cell_m)
     area := w.size_m * w.size_m / 1000000.0
     ords := ""
     k := 1
@@ -244,7 +245,7 @@ func stats_json(h, w, nt) (js) {
     }
     if rn > 0 { rb = rb / float(rn) }
     js = "{\"lakes\":{\"count\":" + str(nt.nlakes) + ",\"area_km2\":" + fnum(float(nt.lake_cells) * w.cell_m * w.cell_m / 1000000.0) + "},\"land_fraction\":" + fnum(lf) + ",\"height_m\":[" + fnum(hmin) + "," + fnum(hmax) + "],\"hypsometric_integral\":" + fnum(hi) + ",\"slope_deg\":{\"mean\":" + fnum(mean) + ",\"p50\":" + fnum(p50) + ",\"p95\":" + fnum(p95) + "},"
-    js = js + "\"rivers\":{\"segments\":" + str(nseg) + ",\"length_km\":" + fnum(len_km) + ",\"drainage_density_km_per_km2\":" + fnum(len_km / area) + ",\"max_order\":" + str(maxord(counts)) + ",\"segments_by_order\":{" + ords + "},\"bifurcation_ratio\":" + fnum(rb) + "},"
+    js = js + "\"rivers\":{\"segments\":" + str(nseg) + ",\"length_km\":" + fnum(len_km) + ",\"drainage_density_km_per_km2\":" + fnum(len_km / area) + ",\"max_order\":" + str(maxord(counts)) + ",\"segments_by_order\":{" + ords + "},\"bifurcation_ratio\":" + fnum(rb) + ",\"sinuosity\":" + fnum(sinu) + ",\"straight_percent\":" + fnum(strp) + "},"
     js = js + "\"hack\":" + hack(w.n, nt.recv, nt.acc, w.cell_m, 3) + "}"
 }
 

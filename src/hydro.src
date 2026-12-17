@@ -206,3 +206,69 @@ func main_stem_km(n, recv, acc, cell_m, outlet) (km) {
         cur = best
     }
 }
+
+// how winding the rivers are, measured on the same segments river_json writes (head or confluence to the next confluence):
+// sinuosity = total length / total straight distance between the ends, over segments of 10 cells or more (real rivers: about 1.1 to 1.5),
+// straight_pct = the share of all river length that runs in one grid direction for 12 cells or more (a square-grid routing artefact: real rivers rarely do)
+func river_shape(n, recv, isriver, indeg, cell_m) (sinu, straight_pct) {
+    m := n * n
+    tot_len := 0.0
+    tot_chord := 0.0
+    all_len := 0.0
+    straight := 0.0
+    i := 0
+    for i < m {
+        if peek_u8(isriver, i) == 1 && (peek_u8(indeg, i) == 0 || peek_u8(indeg, i) >= 2) {
+            cur := i
+            sx := float(i % n)
+            sy := float(i / n)
+            ex := sx
+            ey := sy
+            ln := 0.0
+            cells := 0
+            rdx := 99
+            rdy := 99
+            rcells := 0
+            rlen := 0.0
+            for true {
+                r := peek_i32(recv, cur * 4)
+                if r == cur { break }
+                dx := r % n - cur % n
+                dy := r / n - cur / n
+                step := cell_m
+                if dx != 0 && dy != 0 { step = cell_m * 1.41421356 }
+                ln = ln + step
+                cells = cells + 1
+                ex = float(r % n)
+                ey = float(r / n)
+                if dx == rdx && dy == rdy {
+                    rcells = rcells + 1
+                    rlen = rlen + step
+                } else {
+                    if rcells >= 12 { straight = straight + rlen }
+                    rdx = dx
+                    rdy = dy
+                    rcells = 1
+                    rlen = step
+                }
+                if peek_u8(isriver, r) == 0 { break }
+                cur = r
+                if peek_u8(indeg, cur) >= 2 { break }
+            }
+            if rcells >= 12 { straight = straight + rlen }
+            all_len = all_len + ln
+            if cells >= 10 {
+                chord := sqrt((ex - sx) * (ex - sx) + (ey - sy) * (ey - sy)) * cell_m
+                if chord > 0.0 {
+                    tot_len = tot_len + ln
+                    tot_chord = tot_chord + chord
+                }
+            }
+        }
+        i = i + 1
+    }
+    sinu = 1.0
+    if tot_chord > 0.0 { sinu = tot_len / tot_chord }
+    straight_pct = 0.0
+    if all_len > 0.0 { straight_pct = 100.0 * straight / all_len }
+}
