@@ -12,13 +12,13 @@ func rolling(x, y, seed) (r) {
 }
 
 // roll scales the rolling relief (1 = the default amount)
-func base_height(x, y, w, seed, arch, relief, roll) (h) {
-    h = shape_height(x, y, w, seed, arch, relief)
+func base_height(x, y, w, seed, arch, relief, roll, mr, mpow) (h) {
+    h = shape_height(x, y, w, seed, arch, relief, mr, mpow)
     // not on the sea floor
     if h > 0.0 - 1.0 { h = h + rolling(x, y, seed) * roll }
 }
 
-func shape_height(x, y, w, seed, arch, relief) (h) {
+func shape_height(x, y, w, seed, arch, relief, mr, mpow) (h) {
     u := x / w
     v := y / w
     edge := min4(u, 1.0 - u, v, 1.0 - v)
@@ -29,8 +29,8 @@ func shape_height(x, y, w, seed, arch, relief) (h) {
         wx := u + (fbm2(x, y, seed + 5, 3, 0.07) - 0.5) * 0.35
         wy := v + (fbm2(x, y, seed + 9, 3, 0.07) - 0.5) * 0.35
         d := sqrt((wx - 0.5) * (wx - 0.5) + (wy - 0.52) * (wy - 0.52))
-        m := clampf(1.0 - d / 0.62, 0.0, 1.0)
-        m = pow(m, 1.25)
+        m := clampf(1.0 - d / mr, 0.0, 1.0)
+        m = pow(m, mpow)
         r := ridged2(x, y, seed + 1, 7, 0.085)
         h = relief * (0.06 + 0.94 * m * (0.25 + 0.75 * r)) * (0.6 + 0.4 * ramp)
     } else if arch == "coast" {
@@ -61,12 +61,12 @@ func min4(a, b, c, d) (r) {
     if d < r { r = d }
 }
 
-func fill_rows(h, n, y0, y1, cell_km, w, seed, arch, relief, roll, done) {
+func fill_rows(h, n, y0, y1, cell_km, w, seed, arch, relief, roll, mr, mpow, done) {
     y := y0
     for y < y1 {
         x := 0
         for x < n {
-            poke_f32(h, (y * n + x) * 4, base_height(float(x) * cell_km, float(y) * cell_km, w, seed, arch, relief, roll))
+            poke_f32(h, (y * n + x) * 4, base_height(float(x) * cell_km, float(y) * cell_km, w, seed, arch, relief, roll, mr, mpow))
             x = x + 1
         }
         y = y + 1
@@ -74,12 +74,12 @@ func fill_rows(h, n, y0, y1, cell_km, w, seed, arch, relief, roll, done) {
     done <- 1
 }
 
-func gen_base(h, n, cell_m, seed, arch, relief, roll, workers) {
+func gen_base(h, n, cell_m, seed, arch, relief, roll, mr, mpow, workers) {
     done := make(chan int)
     w := float(n) * cell_m / 1000.0
     k := 0
     for k < workers {
-        go fill_rows(h, n, n * k / workers, n * (k + 1) / workers, cell_m / 1000.0, w, seed, arch, relief, roll, done)
+        go fill_rows(h, n, n * k / workers, n * (k + 1) / workers, cell_m / 1000.0, w, seed, arch, relief, roll, mr, mpow, done)
         k = k + 1
     }
     k = 0
@@ -305,6 +305,8 @@ func default_knob(arch, name) (v) {
         if name == "jitter" { v = 0.0378769 }
         if name == "talus" { v = 0.951104 }
         if name == "thermal" { v = 4.0 }
+        if name == "massif" { v = 0.62 }
+        if name == "shape" { v = 1.25 }
         return
     }
     if name == "erosion" { v = 0.05 }
@@ -314,6 +316,8 @@ func default_knob(arch, name) (v) {
     if name == "jitter" { v = 0.18 }
     if name == "talus" { v = 0.8 }
     if name == "thermal" { v = 0.0 }
+    if name == "massif" { v = 0.62 }
+    if name == "shape" { v = 1.25 }
 }
 
 // thermal erosion: material slides down wherever a slope is steeper than the talus gradient (rise over run, 0.7 = 35 degrees), conserved,

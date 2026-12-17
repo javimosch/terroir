@@ -1,0 +1,260 @@
+// climate: a temperature and a rainfall field from the terrain, then land cover and tree cover from those.
+// Simple physics on purpose: temperature falls with height and is a little warmer on sunny (south-facing) slopes; rain is carried by a prevailing wind,
+// falls where the air is forced up a slope, and leaves a rain shadow behind a range. Units: degrees Celsius, millimetres a year.
+
+type Climate struct {
+    t0 float
+    p0 float
+    lapse float
+    wind int
+}
+
+// presets: sea-level mean annual temperature, reference rainfall (mm/yr on a windward coast), lapse rate (C per km)
+func climate_preset(name) (c, ok) {
+    ok = true
+    c = Climate{t0: 13.0, p0: 1100.0, lapse: 6.5, wind: 0}
+    if name == "temperate" { c = Climate{t0: 13.0, p0: 1100.0, lapse: 6.5, wind: 0} } else if name == "boreal" { c = Climate{t0: 4.0, p0: 800.0, lapse: 6.0, wind: 0} } else if name == "mediterranean" { c = Climate{t0: 17.0, p0: 750.0, lapse: 6.5, wind: 0} } else if name == "arid" { c = Climate{t0: 21.0, p0: 260.0, lapse: 6.5, wind: 0} } else if name == "continental" { c = Climate{t0: 8.0, p0: 520.0, lapse: 6.2, wind: 0} } else if name == "tropical" { c = Climate{t0: 26.0, p0: 2400.0, lapse: 5.5, wind: 0} } else { ok = false }
+}
+
+func wind_index(w, l, k, n) (idx) {
+    idx = l * n + k
+    if w == 1 { idx = l * n + (n - 1 - k) }
+    if w == 2 { idx = k * n + l }
+    if w == 3 { idx = (n - 1 - k) * n + l }
+}
+
+// rainfall by lines along the wind. q is the moisture left in the air, 0..1; it is used up on windward slopes and refilled over water.
+func precip_lines(h, n, cell_m, sea, lake, p0, wind, l0, l1, parr, done) {
+    l := l0
+    for l < l1 {
+        q := 1.0
+        k := 0
+        // lift is the rise over a 2 km baseline upwind, so rain follows ranges and not every 30 m bump
+        span := int(2000.0 / cell_m)
+        if span < 1 { span = 1 }
+        for k < n {
+            idx := wind_index(wind, l, k, n)
+            hh := peek_f32(h, idx * 4)
+            back := k - span
+            if back < 0 { back = 0 }
+            up := 0.0
+            if k > back { up = (hh - peek_f32(h, wind_index(wind, l, back, n) * 4)) / (float(k - back) * cell_m) }
+            if up < 0.0 { up = 0.0 }
+            if hh <= sea || peek_u8(lake, idx) == 1 {
+                q = q + (1.0 - q) * 0.5 * cell_m / 20000.0
+            } else {
+                q = q + (1.0 - q) * 0.03 * cell_m / 20000.0
+            }
+            rate := 0.55 + 4.5 * up
+            // a floor of frontal and convective rain that the air never loses, plus the part the wind carries and the mountains squeeze out
+            p := p0 * (0.32 + q * (rate - 0.2)) * (1.0 + 0.00025 * (hh - sea))
+            if p > 3500.0 { p = 3500.0 }
+            poke_f32(parr, idx * 4, p)
+            use := rate * cell_m / 25000.0
+            if use > 0.5 { use = 0.5 }
+            q = q - q * use
+            k = k + 1
+        }
+        l = l + 1
+    }
+    done <- 1
+}
+
+func temp_rows(h, n, cell_m, sea, t0, lapse, seed, y0, y1, tarr, done) {
+    y := y0
+    for y < y1 {
+        x := 0
+        for x < n {
+            c := y * n + x
+            hh := peek_f32(h, c * 4)
+            yp := y + 1
+            ym := y - 1
+            if yp > n - 1 { yp = n - 1 }
+            if ym < 0 { ym = 0 }
+            dhdy := (peek_f32(h, (yp * n + x) * 4) - peek_f32(h, (ym * n + x) * 4)) / (float(yp - ym) * cell_m)
+            // south is down the image: a slope that falls toward y+ faces south and is warmer
+            aspect := clampf(0.0 - dhdy * 3.0, 0.0 - 0.6, 0.6) * 2.0
+            noise := (fbm2(float(x) * cell_m / 1000.0, float(y) * cell_m / 1000.0, seed + 61, 3, 0.5) - 0.5) * 1.6
+            v := t0 - lapse * (hh - sea) / 1000.0 + aspect + noise
+            if hh <= sea { v = t0 }
+            poke_f32(tarr, c * 4, v)
+            x = x + 1
+        }
+        y = y + 1
+    }
+    done <- 1
+}
+
+func climate_fields(h, n, cell_m, sea, lake, cl, seed, tarr, parr, workers) {
+    done := make(chan int)
+    k := 0
+    for k < workers {
+        go temp_rows(h, n, cell_m, sea, cl.t0, cl.lapse, seed, n * k / workers, n * (k + 1) / workers, tarr, done)
+        k = k + 1
+    }
+    k = 0
+    for k < workers {
+        r := <-done
+        k = k + 1
+    }
+    k = 0
+    for k < workers {
+        go precip_lines(h, n, cell_m, sea, lake, cl.p0, cl.wind, n * k / workers, n * (k + 1) / workers, parr, done)
+        k = k + 1
+    }
+    k = 0
+    for k < workers {
+        r := <-done
+        k = k + 1
+    }
+}
+
+// ---------- land cover ----------
+// 0 sea, 1 lake, 2 snow and ice, 3 bare rock, 4 alpine meadow and tundra, 5 conifer forest, 6 broadleaf forest, 7 mixed forest,
+// 8 grassland, 9 scrub, 10 desert, 11 wetland
+
+func cover_name(c) (s) {
+    names := []string{"sea", "lake", "snow", "rock", "alpine", "conifer", "broadleaf", "mixed", "grass", "scrub", "desert", "wetland"}
+    s = "unknown"
+    if c >= 0 && c < len(names) { s = names[c] }
+}
+
+func gauss_t(t, opt, w) (g) {
+    z := (t - opt) / w
+    g = exp(0.0 - z * z)
+}
+
+// land cover u8 per cell, and tree cover (conifer and broadleaf fractions) at 64 m as u8; rows y0..y1
+func cover_rows(h, n, cell_m, sea, lake, acc, tarr, parr, seed, y0, y1, lc, tc, tb, done) {
+    y := y0
+    n2 := n / 2
+    for y < y1 {
+        x := 0
+        for x < n {
+            c := y * n + x
+            hh := peek_f32(h, c * 4)
+            t := peek_f32(tarr, c * 4)
+            p := peek_f32(parr, c * 4)
+            xp := x + 1
+            xm := x - 1
+            yp := y + 1
+            ym := y - 1
+            if xp > n - 1 { xp = n - 1 }
+            if yp > n - 1 { yp = n - 1 }
+            if xm < 0 { xm = 0 }
+            if ym < 0 { ym = 0 }
+            gx := (peek_f32(h, (y * n + xp) * 4) - peek_f32(h, (y * n + xm) * 4)) / (float(xp - xm) * cell_m)
+            gy := (peek_f32(h, (yp * n + x) * 4) - peek_f32(h, (ym * n + x) * 4)) / (float(yp - ym) * cell_m)
+            g := sqrt(gx * gx + gy * gy)
+            sl := asin(g / sqrt(1.0 + g * g)) * 57.29577951308232
+            dry := p / (45.0 * (clampf(t, 0.0, 40.0) + 10.0))
+            km_x := float(x) * cell_m / 1000.0
+            km_y := float(y) * cell_m / 1000.0
+            patch := 0.7 + 0.45 * fbm2(km_x, km_y, seed + 71, 3, 2.2)
+            cls := 8
+            fc := 0.0
+            fb := 0.0
+            if hh <= sea { cls = 0 } else if peek_u8(lake, c) == 1 { cls = 1 } else if t < 0.0 - 4.0 { cls = 2 } else if sl > 42.0 { cls = 3 } else if t < 1.0 {
+                cls = 4
+                if sl > 34.0 || p < 300.0 { cls = 3 }
+            } else {
+                gc := gauss_t(t, 4.0, 6.5) * smoothstep(350.0, 750.0, p)
+                gb := gauss_t(t, 12.5, 6.5) * smoothstep(450.0, 850.0, p)
+                ok := smoothstep(0.4, 0.85, dry) * (1.0 - smoothstep(28.0, 40.0, sl))
+                tot := clampf(maxf(gc, gb) * ok * patch * 1.25, 0.0, 1.0)
+                if gc + gb > 0.0001 {
+                    fc = tot * gc / (gc + gb)
+                    fb = tot * gb / (gc + gb)
+                }
+                if tot > 0.45 {
+                    sh := fc / (fc + fb + 0.0001)
+                    cls = 7
+                    if sh > 0.7 { cls = 5 }
+                    if sh < 0.3 { cls = 6 }
+                } else if dry < 0.25 { cls = 10 } else if dry < 0.45 { cls = 9 } else { cls = 8 }
+                if sl < 1.2 && peek_f64(acc, c * 8) > 400.0 && cls != 10 { cls = 11 }
+            }
+            poke_u8(lc, c, cls)
+            // tree cover at half resolution: the average of the four cells, written once by the top-left cell's row pair
+            if x % 2 == 0 && y % 2 == 0 && x + 1 < n && y + 1 < n {
+                o := (y / 2) * n2 + x / 2
+                poke_u8(tc, o, int(clampf(fc, 0.0, 1.0) * 255.0 + 0.5))
+                poke_u8(tb, o, int(clampf(fb, 0.0, 1.0) * 255.0 + 0.5))
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    done <- 1
+}
+
+func maxf(a, b) (r) {
+    r = a
+    if b > r { r = b }
+}
+
+func cover_fields(h, n, cell_m, sea, lake, acc, tarr, parr, seed, lc, tc, tb, workers) {
+    done := make(chan int)
+    k := 0
+    for k < workers {
+        y0 := n * k / workers
+        y1 := n * (k + 1) / workers
+        // rows are paired for the half-resolution maps: start on an even row
+        if y0 % 2 == 1 { y0 = y0 + 1 }
+        if y1 % 2 == 1 { y1 = y1 + 1 }
+        if k == workers - 1 { y1 = n }
+        go cover_rows(h, n, cell_m, sea, lake, acc, tarr, parr, seed, y0, y1, lc, tc, tb, done)
+        k = k + 1
+    }
+    k = 0
+    for k < workers {
+        r := <-done
+        k = k + 1
+    }
+}
+
+// climate summary: mean and range of T and P, the share of every land cover, the treeline and the rain shadow
+func climate_stats(h, n, sea, tarr, parr, lc, tc, tb) (js) {
+    m := n * n
+    counts := make([]int, 12)
+    ts := 0.0
+    ps := 0.0
+    pmin := 1000000.0
+    pmax := 0.0
+    tmin := 1000000.0
+    tmax := 0.0 - 1000000.0
+    land := 0
+    tl := 0.0
+    i := 0
+    for i < m {
+        c := peek_u8(lc, i)
+        counts[c] = counts[c] + 1
+        if c > 1 {
+            land = land + 1
+            t := peek_f32(tarr, i * 4)
+            p := peek_f32(parr, i * 4)
+            ts = ts + t
+            ps = ps + p
+            if p < pmin { pmin = p }
+            if p > pmax { pmax = p }
+            if t < tmin { tmin = t }
+            if t > tmax { tmax = t }
+            if (c == 5 || c == 6 || c == 7) {
+                hh := peek_f32(h, i * 4) - sea
+                if hh > tl { tl = hh }
+            }
+        }
+        i = i + 1
+    }
+    parts := ""
+    k := 0
+    for k < 12 {
+        if counts[k] > 0 {
+            if len(parts) > 0 { parts = parts + "," }
+            parts = parts + "\"" + cover_name(k) + "\":" + fnum(100.0 * float(counts[k]) / float(m))
+        }
+        k = k + 1
+    }
+    forest := counts[5] + counts[6] + counts[7]
+    js = "{\"land_cover_percent\":{" + parts + "},\"forest_percent_of_land\":" + fnum(100.0 * float(forest) / float(land + 1)) + ",\"treeline_m\":" + fnum(tl) + ",\"temperature_c\":{\"mean\":" + fnum(ts / float(land + 1)) + ",\"min\":" + fnum(tmin) + ",\"max\":" + fnum(tmax) + "},\"precipitation_mm\":{\"mean\":" + fnum(ps / float(land + 1)) + ",\"min\":" + fnum(pmin) + ",\"max\":" + fnum(pmax) + "}}"
+}

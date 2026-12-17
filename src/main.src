@@ -42,16 +42,18 @@ func die(code, msg) {
     exit(code)
 }
 
-func version() (s) { s = "0.1.0" }
+func version() (s) { s = "0.2.0" }
 
 func guide_lines() (t) {
     t = []string{}
-    t = append(t, "terroir gen [--archetype A] [--seed N] [--size KM] [--cell M] [--relief M] [--iterations N] [--river-km2 X] [--erosion K] [--diffusion K] [--passes N] [--rolling X] [--jitter X] [--talus G] [--thermal N] [--name NAME] [--out DIR] [--look]")
+    t = append(t, "terroir gen [--archetype A] [--seed N] [--size KM] [--cell M] [--relief M] [--iterations N] [--river-km2 X] [--erosion K] [--diffusion K] [--passes N] [--rolling X] [--jitter X] [--talus G] [--thermal N] [--massif R] [--shape P] [--climate PRESET] [--wind W|E|N|S] [--name NAME] [--out DIR] [--look]")
     t = append(t, "    make a world: terrain eroded by its own rivers, a river network, statistics; writes DIR/world.json, layers/, vectors/")
-    t = append(t, "terroir look DIR [--out FILE.png]   a top-down preview (hillshade, tint, sea, rivers)")
+    t = append(t, "terroir look DIR [--layer height|landcover|temp|precip|trees] [--out FILE.png]   a top-down preview")
     t = append(t, "terroir stats DIR                    slope, hypsometry, drainage and Hack's law, to compare with real landscapes")
     t = append(t, "terroir archetypes | guide [--human] | help-json | version")
     t = append(t, "terroir telemetry [--off|--on] | update [--check] | install [--prefix DIR] | uninstall")
+    t = append(t, "climates (--climate): temperate, boreal, mediterranean, continental, arid, tropical; --wind W|E|N|S is where the prevailing wind comes from")
+    t = append(t, "layers: height, lakes, climate_temp, climate_precip, landcover, tree_conifer, tree_broadleaf (see docs/FORMAT.md); vectors: rivers")
     t = append(t, "archetypes: highlands (a massif and its valleys), coast (land falling to a sea on the east), steppe (rolling plains)")
     t = append(t, "defaults: seed 7, size 50 km, cell 32 m, relief 1800 m (highlands), 80 erosion iterations, rivers from 2 km2 of drainage")
     t = append(t, "exit codes: 0 ok, 80 bad arguments, 85 bad value, 91 cannot write, 92 world or file not found, 110 internal error")
@@ -76,20 +78,20 @@ func guide(human) {
     }
     g := "{\"terroir\":" + json("worlds for RTS games from the simulation's point of view: terrain, rivers, climate, forests, cities and roads as data") + ","
     g = g + "\"one_liner\":" + json("terroir generates a seeded 50 x 50 km world as simulation layers (heights in metres, river network, later biomes, settlements, roads) and no pictures, so any renderer decides how to draw it. Deterministic: the same seed gives the same bytes.") + ","
-    g = g + "\"model\":{\"layers\":" + json("heights are eroded by the rivers that drain them; rivers, climate, vegetation and settlements are derived from heights, never painted") + ",\"output\":" + json("a world folder: world.json, layers/height.u16.z (u16 over h_min..h_max, zlib), vectors/rivers.json") + ",\"scale\":" + json("a 32 m cell is 1563 x 1563 for 50 km; detail to 8 m is meant to be synthesised by the consumer from the same seed") + "},"
+    g = g + "\"model\":{\"layers\":" + json("heights are eroded by the rivers that drain them; rivers, climate, land cover and tree cover are derived from heights, never painted; settlements and roads are planned") + ",\"output\":" + json("a world folder: world.json, layers/*.z (heights, lakes, temperature, rainfall, land cover, tree cover), vectors/rivers.json") + ",\"scale\":" + json("a 32 m cell is 1563 x 1563 for 50 km; detail to 8 m is meant to be synthesised by the consumer from the same seed") + "},"
     g = g + "\"loop\":" + jarr([]string{"terroir gen --archetype highlands --seed 7 --out w --look", "open w/preview.png, or terroir look w", "terroir stats w  (compare slope, hypsometry and Hack's exponent with real landscapes)", "change --seed, --relief or --archetype and repeat"}) + ","
     g = g + "\"concepts\":{\"archetype\":" + json("the shape of the land before erosion: highlands, coast or steppe") + ",\"river_km2\":" + json("a cell is a river once it drains this many square kilometres") + ",\"order\":" + json("Strahler order of a river segment: 1 for a headwater, rising where equal streams meet") + ",\"hack_h\":" + json("exponent in L = 1.4 A^h between main stem length and basin area; real basins give about 0.6") + "},"
     g = g + "\"commands\":{\"world\":" + jarr([]string{"terroir gen [options] --out DIR", "terroir look DIR [--out FILE.png]", "terroir stats DIR"}) + ",\"inspect\":" + jarr([]string{"terroir archetypes", "terroir guide [--human]", "terroir help-json", "terroir version"}) + ",\"maintenance\":" + jarr([]string{"terroir telemetry [--off|--on]", "terroir update [--check]", "terroir install [--prefix DIR]", "terroir uninstall"}) + "},"
     g = g + "\"examples\":[{\"goal\":" + json("a mountain world to look at") + ",\"do\":" + jarr([]string{"terroir gen --archetype highlands --seed 3 --out w --look"}) + "},{\"goal\":" + json("a small quick test world") + ",\"do\":" + jarr([]string{"terroir gen --size 10 --iterations 40 --out t --look"}) + "}],"
-    g = g + "\"gotchas\":" + jarr([]string{"early version: terrain and rivers only; no climate, forests, settlements or roads yet", "the same seed and options always give the same world; a different cell size gives a different one", "a 50 km world at 32 m takes about a minute; --size 10 is for quick tests", "MIT licence"}) + ","
+    g = g + "\"gotchas\":" + jarr([]string{"early version: terrain, rivers, lakes, climate, land cover and tree cover; no settlements or roads yet", "the same seed and options always give the same world; a different cell size gives a different one", "a 50 km world at 32 m takes about a minute; --size 10 is for quick tests", "MIT licence"}) + ","
     g = g + "\"version\":" + json(version()) + ",\"see_also\":" + jarr([]string{"help-json", "version", "archetypes"}) + "}"
     println("{\"ok\":true,\"version\":" + json(version()) + ",\"guide\":" + g + "}")
 }
 
 func help_json() {
     j := "{\"ok\":true,\"tool\":\"terroir\",\"version\":" + json(version()) + ",\"output\":\"json\",\"commands\":{"
-    j = j + "\"gen\":{\"args\":[],\"flags\":[\"--archetype A\",\"--seed N\",\"--size KM\",\"--cell M\",\"--relief M\",\"--iterations N\",\"--river-km2 X\",\"--erosion K\",\"--diffusion K\",\"--passes N\",\"--rolling X\",\"--jitter X\",\"--talus G\",\"--thermal N\",\"--name NAME\",\"--out DIR\",\"--look\"],\"auth\":false},"
-    j = j + "\"look\":{\"args\":[\"DIR\"],\"flags\":[\"--out FILE.png\"],\"auth\":false},\"stats\":{\"args\":[\"DIR\"],\"auth\":false},\"archetypes\":{\"args\":[],\"auth\":false},"
+    j = j + "\"gen\":{\"args\":[],\"flags\":[\"--archetype A\",\"--seed N\",\"--size KM\",\"--cell M\",\"--relief M\",\"--iterations N\",\"--river-km2 X\",\"--erosion K\",\"--diffusion K\",\"--passes N\",\"--rolling X\",\"--jitter X\",\"--talus G\",\"--thermal N\",\"--massif R\",\"--shape P\",\"--climate PRESET\",\"--wind W|E|N|S\",\"--name NAME\",\"--out DIR\",\"--look\"],\"auth\":false},"
+    j = j + "\"look\":{\"args\":[\"DIR\"],\"flags\":[\"--layer L\",\"--out FILE.png\"],\"auth\":false},\"stats\":{\"args\":[\"DIR\"],\"auth\":false},\"archetypes\":{\"args\":[],\"auth\":false},"
     j = j + "\"guide\":{\"args\":[],\"flags\":[\"--human\"],\"auth\":false},\"help-json\":{\"args\":[],\"auth\":false},\"version\":{\"args\":[],\"auth\":false},"
     j = j + "\"telemetry\":{\"args\":[],\"flags\":[\"--off\",\"--on\"],\"auth\":false},\"update\":{\"args\":[],\"flags\":[\"--check\",\"--force\"],\"auth\":false},"
     j = j + "\"install\":{\"args\":[],\"flags\":[\"--prefix DIR\"],\"auth\":false},\"uninstall\":{\"args\":[],\"flags\":[\"--prefix DIR\"],\"auth\":false}},"
@@ -163,6 +165,15 @@ func analyze(h, w, nt, fresh, dir) (nt2) {
         nt2.nlakes = w.lake_count
     }
     nt2.nriver = mark_rivers(h, w.n, nt.recv, nt.order, nt.acc, w.cell_m, w.sea, w.river_km2, nt.lake, nt.isriver, nt.strahler, nt.indeg)
+}
+
+// a saved u8 layer of count cells, or 0 when it is missing
+func load_u8(path, count) (p) {
+    p = 0
+    raw := zlib_decompress(read_file_bytes(path))
+    if len(raw) != count { return }
+    p = alloc(count)
+    poke_bytes(p, 0, raw)
 }
 
 func save_height(path, h, n, hmin, hmax) (ok) {
@@ -259,7 +270,11 @@ func cmd_gen(a) {
     passes := 0
     roll := 0.0
     jit := 0.0
+    climate := ""
+    windc := "W"
     talus := 0.0
+    mr := 0.0
+    mpow := 0.0
     tpasses := 0 - 1
     name := "world"
     out := ""
@@ -275,7 +290,7 @@ func cmd_gen(a) {
             continue
         }
         if i + 1 >= len(a) { die(80, f + " needs a value") }
-        if f == "--archetype" { arch = v } else if f == "--seed" { seed = parse_int(v) } else if f == "--size" { size_km = parse_float(v) } else if f == "--cell" { cell = parse_float(v) } else if f == "--relief" { relief = parse_float(v) } else if f == "--iterations" { iters = parse_int(v) } else if f == "--river-km2" { river = parse_float(v) } else if f == "--erosion" { kdt = parse_float(v) } else if f == "--diffusion" { kdiff = parse_float(v) } else if f == "--passes" { passes = parse_int(v) } else if f == "--rolling" { roll = parse_float(v) } else if f == "--jitter" { jit = parse_float(v) } else if f == "--talus" { talus = parse_float(v) } else if f == "--thermal" { tpasses = parse_int(v) } else if f == "--name" { name = v } else if f == "--out" { out = v } else { die(80, "unexpected argument " + f) }
+        if f == "--archetype" { arch = v } else if f == "--seed" { seed = parse_int(v) } else if f == "--size" { size_km = parse_float(v) } else if f == "--cell" { cell = parse_float(v) } else if f == "--relief" { relief = parse_float(v) } else if f == "--iterations" { iters = parse_int(v) } else if f == "--river-km2" { river = parse_float(v) } else if f == "--erosion" { kdt = parse_float(v) } else if f == "--diffusion" { kdiff = parse_float(v) } else if f == "--passes" { passes = parse_int(v) } else if f == "--rolling" { roll = parse_float(v) } else if f == "--jitter" { jit = parse_float(v) } else if f == "--talus" { talus = parse_float(v) } else if f == "--massif" { mr = parse_float(v) } else if f == "--climate" { climate = v } else if f == "--wind" { windc = v } else if f == "--shape" { mpow = parse_float(v) } else if f == "--thermal" { tpasses = parse_int(v) } else if f == "--name" { name = v } else if f == "--out" { out = v } else { die(80, "unexpected argument " + f) }
         i = i + 2
     }
     if !is_archetype(arch) { die(85, "unknown archetype " + arch + " (terroir archetypes)") }
@@ -296,7 +311,18 @@ func cmd_gen(a) {
     if passes == 0 { passes = int(default_knob(arch, "passes")) }
     if roll == 0.0 { roll = default_knob(arch, "rolling") }
     if jit == 0.0 { jit = default_knob(arch, "jitter") }
+    if len(climate) == 0 {
+        climate = "temperate"
+        if arch == "steppe" { climate = "continental" }
+    }
+    cl, cok := climate_preset(climate)
+    if !cok { die(85, "unknown climate " + climate + " (temperate, boreal, mediterranean, continental, arid, tropical)") }
+    if windc == "W" { cl.wind = 0 } else if windc == "E" { cl.wind = 1 } else if windc == "N" { cl.wind = 2 } else if windc == "S" { cl.wind = 3 } else { die(85, "--wind is W, E, N or S (where the wind comes from)") }
     if talus == 0.0 { talus = default_knob(arch, "talus") }
+    if mr == 0.0 { mr = default_knob(arch, "massif") }
+    if mpow == 0.0 { mpow = default_knob(arch, "shape") }
+    if mr < 0.2 || mr > 1.5 { die(85, "--massif is 0.2..1.5 (radius of the massif as a fraction of the world)") }
+    if mpow < 0.3 || mpow > 4.0 { die(85, "--shape is 0.3..4 (exponent of the massif profile)") }
     if tpasses < 0 { tpasses = int(default_knob(arch, "thermal")) }
     if talus < 0.1 || talus > 3.0 { die(85, "--talus is 0.1..3 (rise over run, 0.7 = 35 degrees)") }
     if tpasses > 12 { die(85, "--thermal is 0..12") }
@@ -309,7 +335,7 @@ func cmd_gen(a) {
     m := n * n
     t0 := mono_ns()
     h := alloc(m * 4)
-    gen_base(h, n, cell, seed, arch, relief, roll, 8)
+    gen_base(h, n, cell, seed, arch, relief, roll, mr, mpow, 8)
     t_base := (mono_ns() - t0) / 1000000
     sea := 0.0
     w := World{format: "terroir-0", name: name, archetype: arch, seed: seed, n: n, cell_m: cell, size_m: float(n) * cell, sea: sea, h_min: 0.0, h_max: 0.0, river_km2: river, lake_count: 0}
@@ -337,11 +363,53 @@ func cmd_gen(a) {
     mkdir_all(out + "/vectors")
     if save_height(out + "/layers/height.u16.z", h, n, lo, hi) == 0 { die(91, "cannot write " + out + "/layers/height.u16.z") }
     if write_file_bytes(out + "/layers/lakes.u8.z", zlib_compress(ptr_bytes(nt.lake, m), 6)) < 0 { die(91, "cannot write the lake layer") }
+    t0c := mono_ns()
+    tarr := alloc(m * 4)
+    parr := alloc(m * 4)
+    climate_fields(h, n, cell, sea, nt.lake, cl, seed, tarr, parr, 8)
+    n2 := n / 2
+    n4 := n / 4
+    lc := alloc(m)
+    tcv := alloc(n2 * n2)
+    tbv := alloc(n2 * n2)
+    cover_fields(h, n, cell, sea, nt.lake, nt.acc, tarr, parr, seed, lc, tcv, tbv, 8)
+    t_climate := (mono_ns() - t0c) / 1000000
+    cs := climate_stats(h, n, sea, tarr, parr, lc, tcv, tbv)
+    // the climate fields are smooth: stored at 128 m, one byte each (temperature in thirds of a degree from -40, rain in steps of 16 mm)
+    ct := alloc(n4 * n4)
+    cp := alloc(n4 * n4)
+    yy := 0
+    for yy < n4 {
+        xx := 0
+        for xx < n4 {
+            ts := 0.0
+            ps := 0.0
+            dy := 0
+            for dy < 4 {
+                dx := 0
+                for dx < 4 {
+                    ts = ts + peek_f32(tarr, ((yy * 4 + dy) * n + xx * 4 + dx) * 4)
+                    ps = ps + peek_f32(parr, ((yy * 4 + dy) * n + xx * 4 + dx) * 4)
+                    dx = dx + 1
+                }
+                dy = dy + 1
+            }
+            poke_u8(ct, yy * n4 + xx, int(clampf((ts / 16.0 + 40.0) * 3.0, 0.0, 255.0) + 0.5))
+            poke_u8(cp, yy * n4 + xx, int(clampf(ps / 16.0 / 16.0, 0.0, 255.0) + 0.5))
+            xx = xx + 1
+        }
+        yy = yy + 1
+    }
+    if write_file_bytes(out + "/layers/climate_temp.u8.z", zlib_compress(ptr_bytes(ct, n4 * n4), 6)) < 0 { die(91, "cannot write the temperature layer") }
+    if write_file_bytes(out + "/layers/climate_precip.u8.z", zlib_compress(ptr_bytes(cp, n4 * n4), 6)) < 0 { die(91, "cannot write the rainfall layer") }
+    if write_file_bytes(out + "/layers/landcover.u8.z", zlib_compress(ptr_bytes(lc, m), 6)) < 0 { die(91, "cannot write the land cover layer") }
+    if write_file_bytes(out + "/layers/tree_conifer.u8.z", zlib_compress(ptr_bytes(tcv, n2 * n2), 6)) < 0 { die(91, "cannot write the conifer layer") }
+    if write_file_bytes(out + "/layers/tree_broadleaf.u8.z", zlib_compress(ptr_bytes(tbv, n2 * n2), 6)) < 0 { die(91, "cannot write the broadleaf layer") }
     counts := make([]int, 12)
     rj, nseg, len_km := river_json(h, n, nt.recv, nt.acc, cell, nt.isriver, nt.strahler, nt.indeg, counts)
     if write_file(out + "/vectors/rivers.json", "{\"format\":\"terroir-rivers-0\",\"units\":\"metres\",\"pts\":\"x,y,z,width\",\"rivers\":" + rj + "}") < 0 { die(91, "cannot write rivers.json") }
     sj := stats_json(h, w, nt)
-    wj := "{\"format\":\"terroir-0\",\"name\":" + json(name) + ",\"archetype\":" + json(arch) + ",\"seed\":" + str(seed) + ",\"n\":" + str(n) + ",\"cell_m\":" + str(cell) + ",\"size_m\":" + str(float(n) * cell) + ",\"sea\":" + str(sea) + ",\"h_min\":" + str(lo) + ",\"h_max\":" + str(hi) + ",\"river_km2\":" + str(river) + ",\"lake_count\":" + str(nt.nlakes) + ",\"relief\":" + str(relief) + ",\"iterations\":" + str(iters) + ",\"erosion\":" + str(kdt) + ",\"diffusion\":" + str(kdiff) + ",\"passes\":" + str(passes) + ",\"rolling\":" + str(roll) + ",\"jitter\":" + str(jit) + ",\"talus\":" + str(talus) + ",\"thermal\":" + str(tpasses) + ",\"layers\":[\"height\",\"lakes\"],\"vectors\":[\"rivers\"],\"generator\":\"terroir " + version() + "\"}"
+    wj := "{\"format\":\"terroir-0\",\"name\":" + json(name) + ",\"archetype\":" + json(arch) + ",\"seed\":" + str(seed) + ",\"n\":" + str(n) + ",\"cell_m\":" + str(cell) + ",\"size_m\":" + str(float(n) * cell) + ",\"sea\":" + str(sea) + ",\"h_min\":" + str(lo) + ",\"h_max\":" + str(hi) + ",\"river_km2\":" + str(river) + ",\"lake_count\":" + str(nt.nlakes) + ",\"relief\":" + str(relief) + ",\"iterations\":" + str(iters) + ",\"erosion\":" + str(kdt) + ",\"diffusion\":" + str(kdiff) + ",\"passes\":" + str(passes) + ",\"rolling\":" + str(roll) + ",\"jitter\":" + str(jit) + ",\"massif\":" + str(mr) + ",\"shape\":" + str(mpow) + ",\"talus\":" + str(talus) + ",\"thermal\":" + str(tpasses) + ",\"climate\":{\"preset\":" + json(climate) + ",\"t0\":" + str(cl.t0) + ",\"p0\":" + str(cl.p0) + ",\"lapse\":" + str(cl.lapse) + ",\"wind_from\":" + json(windc) + "},\"climate_cell_m\":" + str(cell * 4.0) + ",\"climate_n\":" + str(n4) + ",\"tree_cell_m\":" + str(cell * 2.0) + ",\"tree_n\":" + str(n2) + ",\"climate_stats\":" + cs + ",\"layers\":[\"height\",\"lakes\",\"climate_temp\",\"climate_precip\",\"landcover\",\"tree_conifer\",\"tree_broadleaf\"],\"vectors\":[\"rivers\"],\"generator\":\"terroir " + version() + "\"}"
     if write_file(out + "/world.json", wj) < 0 { die(91, "cannot write world.json") }
     pv := ""
     if look {
@@ -351,7 +419,7 @@ func cmd_gen(a) {
         if write_png_rgb(pv, rgb, n, n) == 0 { die(91, "cannot write " + pv) }
         free(rgb)
     }
-    println("{\"ok\":true,\"data\":{\"world\":" + json(out) + ",\"name\":" + json(name) + ",\"archetype\":" + json(arch) + ",\"seed\":" + str(seed) + ",\"grid\":" + str(n) + ",\"cell_m\":" + str(cell) + ",\"size_km\":" + fnum(float(n) * cell / 1000.0) + ",\"timing_ms\":{\"base\":" + str(t_base) + ",\"erosion\":" + str(t_erode) + ",\"rivers\":" + str(t_net) + "},\"preview\":" + json(pv) + ",\"stats\":" + sj + "}}")
+    println("{\"ok\":true,\"data\":{\"world\":" + json(out) + ",\"name\":" + json(name) + ",\"archetype\":" + json(arch) + ",\"seed\":" + str(seed) + ",\"grid\":" + str(n) + ",\"cell_m\":" + str(cell) + ",\"size_km\":" + fnum(float(n) * cell / 1000.0) + ",\"timing_ms\":{\"base\":" + str(t_base) + ",\"erosion\":" + str(t_erode) + ",\"rivers\":" + str(t_net) + ",\"climate_and_cover\":" + str(t_climate) + "},\"preview\":" + json(pv) + ",\"stats\":" + sj + ",\"climate\":{\"preset\":" + json(climate) + ",\"wind_from\":" + json(windc) + ",\"stats\":" + cs + "}}}")
     tel_report(0)
 }
 
@@ -359,18 +427,32 @@ func cmd_look(a) {
     if len(a) < 3 { die(80, "usage: terroir look DIR [--out FILE.png]") }
     dir := a[2]
     out := dir + "/preview.png"
+    layer := "height"
     i := 3
     for i < len(a) {
-        if a[i] == "--out" && i + 1 < len(a) { out = a[i + 1] } else { die(80, "unexpected argument " + a[i]) }
+        if a[i] == "--out" && i + 1 < len(a) { out = a[i + 1] } else if a[i] == "--layer" && i + 1 < len(a) { layer = a[i + 1] } else { die(80, "unexpected argument " + a[i]) }
         i = i + 2
     }
+    if layer != "height" && layer != "landcover" && layer != "temp" && layer != "precip" && layer != "trees" { die(85, "--layer is height, landcover, temp, precip or trees") }
     w, h := load_world(dir)
     nt := make_net(h, w)
     nt = analyze(h, w, nt, false, dir)
     rgb := alloc(w.n * w.n * 3)
-    render_look(h, w.n, w.cell_m, w.sea, w.h_max, nt.lake, nt.isriver, nt.strahler, rgb)
+    if layer == "height" {
+        render_look(h, w.n, w.cell_m, w.sea, w.h_max, nt.lake, nt.isriver, nt.strahler, rgb)
+    } else {
+        n2 := w.n / 2
+        n4 := w.n / 4
+        lc := load_u8(dir + "/layers/landcover.u8.z", w.n * w.n)
+        ct := load_u8(dir + "/layers/climate_temp.u8.z", n4 * n4)
+        cp := load_u8(dir + "/layers/climate_precip.u8.z", n4 * n4)
+        tc := load_u8(dir + "/layers/tree_conifer.u8.z", n2 * n2)
+        tb := load_u8(dir + "/layers/tree_broadleaf.u8.z", n2 * n2)
+        if lc == 0 || ct == 0 || cp == 0 || tc == 0 || tb == 0 { die(92, "this world has no climate layers (made by an older terroir?)") }
+        render_layer(layer, h, w.n, w.cell_m, lc, ct, cp, n4, tc, tb, n2, rgb)
+    }
     if write_png_rgb(out, rgb, w.n, w.n) == 0 { die(91, "cannot write " + out) }
-    println("{\"ok\":true,\"data\":{\"preview\":" + json(out) + ",\"grid\":" + str(w.n) + "}}")
+    println("{\"ok\":true,\"data\":{\"preview\":" + json(out) + ",\"layer\":" + json(layer) + ",\"grid\":" + str(w.n) + "}}")
     tel_report(0)
 }
 
@@ -379,7 +461,9 @@ func cmd_stats(a) {
     w, h := load_world(a[2])
     nt := make_net(h, w)
     nt = analyze(h, w, nt, false, a[2])
-    println("{\"ok\":true,\"data\":{\"world\":" + json(a[2]) + ",\"stats\":" + stats_json(h, w, nt) + "}}")
+    cs, ce := json_get(read_file(a[2] + "/world.json"), ".climate_stats")
+    if len(ce) > 0 || len(cs) == 0 { cs = "null" }
+    println("{\"ok\":true,\"data\":{\"world\":" + json(a[2]) + ",\"stats\":" + stats_json(h, w, nt) + ",\"climate_stats\":" + cs + "}}")
     tel_report(0)
 }
 

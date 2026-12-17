@@ -4,9 +4,16 @@ A world is a folder. Every layer is plain data a renderer or simulation can read
 the compact format (see SPIKE below) comes next.
 
 ```
-world.json                 manifest: format "terroir-0", name, archetype, seed, n (cells per side), cell_m, size_m, sea, h_min, h_max, river_km2, lake_count, layers, vectors
+world.json                 manifest: format "terroir-0", name, archetype, seed, n (cells per side), cell_m, size_m, sea, h_min, h_max, river_km2, lake_count, every knob used,
+                           climate {preset, t0, p0, lapse, wind_from}, climate_cell_m, climate_n, tree_cell_m, tree_n, climate_stats, layers, vectors
 layers/height.u16.z        zlib(n*n little-endian u16), row 0 north, x east; metres = h_min + v / 65535 * (h_max - h_min)
 layers/lakes.u8.z          zlib(n*n u8), 1 where the cell is in a lake
+layers/climate_temp.u8.z   zlib((n/4)^2 u8), mean annual temperature at 4 cells (128 m): C = v / 3 - 40
+layers/climate_precip.u8.z zlib((n/4)^2 u8), mean annual rainfall at 128 m: mm = v * 16
+layers/landcover.u8.z      zlib(n*n u8), per cell: 0 sea, 1 lake, 2 snow and ice, 3 bare rock, 4 alpine meadow and tundra, 5 conifer forest, 6 broadleaf forest,
+                           7 mixed forest, 8 grassland, 9 scrub, 10 desert, 11 wetland
+layers/tree_conifer.u8.z   zlib((n/2)^2 u8), conifer tree cover 0..255 at 2 cells (64 m): the density a renderer scatters trees from
+layers/tree_broadleaf.u8.z same for broadleaf trees
 vectors/rivers.json        {"format","units":"metres","pts":"x,y,z,width","rivers":[{"order":Strahler,"pts":[[x,y,z,width],...]}]}  x east, y south, from the world's north-west corner
 preview.png                optional, `gen --look`
 ```
@@ -15,6 +22,12 @@ Rivers are polylines from a head or a confluence to the next confluence or the o
 (hydraulic geometry from the drainage area). Heights under rivers are the river surface.
 
 ## What is planned (not built)
-biome and soil, vegetation density and stands, climate, settlements, road graph, building lots, resources, nav classes and chokepoints, world edits;
+soil, tree stands for gameplay, settlements, road graph, building lots, resources, nav classes and chokepoints, world edits;
 the compact tile pyramid (interpolating pyramid with a 2nd-order predictor, 16 m stored and 8 m detail synthesised: spike/RESULTS.md); an `export ogworld` verb
 for Open Ground's streamer (`ogworld-1`: 2 km regions, 257 x 257 u16 posts, shared edge posts, zlib).
+
+## How the climate is made
+Temperature falls with height (a lapse rate, 6.5 C per km), is a little warmer on south-facing slopes and has a small noise. Rain is carried by a prevailing wind along lines across the map: the air keeps a
+reservoir of moisture that a slope forces out (lift measured over a 2 km baseline, so rain follows ranges and not 30 m bumps), water refills it, and a floor of frontal rain is never lost.
+That gives wet windward flanks and a rain shadow behind a range. Land cover is decided per cell from temperature, rainfall, slope and drainage (snow below -4 C, a treeline at 1 C,
+bare rock on slopes over 42 degrees, forest by temperature and moisture with conifers cold and broadleaf warm, grass, scrub or desert when dry, wetland on flat land with big drainage).

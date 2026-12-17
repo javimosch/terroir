@@ -1,9 +1,8 @@
 # terroir
 
-Worlds for RTS games, from the simulation's point of view. A seeded 50 x 50 km landscape as data (heights in metres, river network, lakes; climate, forests,
-settlements and roads are planned), with no pictures, so any engine decides how to draw it. One small native binary, written in machin. Same seed, same bytes.
+Worlds for RTS games, from the simulation's point of view. A seeded 50 x 50 km landscape as data (heights in metres, river network, lakes, climate, land cover and tree cover; settlements and roads are planned), with no pictures, so any engine decides how to draw it. One small native binary, written in machin. Same seed, same bytes.
 
-**Early (0.1, local).** Terrain, rivers and lakes only. Not released. See [docs/REALISM.md](docs/REALISM.md) for how it compares with real landscapes, and where it does not.
+**Early (0.2, local).** Terrain, rivers, lakes, climate, land cover and tree cover; no settlements or roads yet. Not released. See [docs/REALISM.md](docs/REALISM.md) for how it compares with real landscapes, and where it does not.
 
 ![Highlands, 50 km](docs/highlands-50km.jpg)
 
@@ -13,6 +12,7 @@ settlements and roads are planned), with no pictures, so any engine decides how 
 ./build.sh                                              # needs machin
 ./terroir gen --archetype highlands --seed 7 --out w --look
 ./terroir look w                                        # preview.png: hillshade, sea, lakes, rivers by order
+./terroir look w --layer landcover                      # or temp, precip, trees
 ./terroir stats w                                       # slope, hypsometry, drainage density, Hack's law
 ./terroir guide                                         # JSON, for agents
 ```

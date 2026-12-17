@@ -28,6 +28,27 @@ assert g[\"lakes\"]==s[\"lakes\"] and g[\"rivers\"][\"segments\"]>0 and abs(g[\"
 ok "look rewrites the preview" '"$B" look w_highlands --out p2.png | grep -q "\"ok\":true" && [ -s p2.png ]'
 ok "coast has a sea" 'python3 -c "
 import json;s=json.load(open(\"o_coast\"))[\"data\"][\"stats\"];assert s[\"land_fraction\"]<0.95,s[\"land_fraction\"]"'
+# climate and cover
+ok "climate layers exist and have the right sizes" 'python3 -c "
+import json,zlib
+w=json.load(open(\"w_highlands/world.json\"));n=w[\"n\"]
+def sz(f): return len(zlib.decompress(open(\"w_highlands/layers/\"+f,\"rb\").read()))
+assert sz(\"landcover.u8.z\")==n*n and sz(\"climate_temp.u8.z\")==(n//4)**2 and sz(\"climate_precip.u8.z\")==(n//4)**2
+assert sz(\"tree_conifer.u8.z\")==(n//2)**2 and sz(\"tree_broadleaf.u8.z\")==(n//2)**2
+lc=zlib.decompress(open(\"w_highlands/layers/landcover.u8.z\",\"rb\").read());assert max(lc)<=11
+assert w[\"climate\"][\"preset\"]==\"temperate\" and \"land_cover_percent\" in w[\"climate_stats\"]"'
+ok "gen prints climate statistics" 'python3 -c "
+import json;d=json.load(open(\"o_highlands\"))[\"data\"][\"climate\"];s=d[\"stats\"];assert 0<=s[\"forest_percent_of_land\"]<=100 and s[\"precipitation_mm\"][\"max\"]>s[\"precipitation_mm\"][\"min\"]"'
+for l in landcover temp precip trees; do ok "look --layer $l" '"$B" look w_highlands --layer '$l' --out l_'$l'.png | grep -q "\"ok\":true" && [ -s l_'$l'.png ]'; done
+"$B" gen --archetype highlands --size 6 --iterations 12 --climate arid --out w_arid >o_arid
+ok "arid is drier than temperate" 'python3 -c "
+import json;a=json.load(open(\"o_arid\"))[\"data\"][\"climate\"][\"stats\"][\"precipitation_mm\"][\"mean\"];t=json.load(open(\"o_highlands\"))[\"data\"][\"climate\"][\"stats\"][\"precipitation_mm\"][\"mean\"];assert a<t*0.5,(a,t)"'
+"$B" gen --archetype highlands --size 6 --iterations 12 --climate boreal --out w_boreal >o_boreal
+ok "boreal is colder than temperate" 'python3 -c "
+import json;b=json.load(open(\"o_boreal\"))[\"data\"][\"climate\"][\"stats\"][\"temperature_c\"][\"mean\"];t=json.load(open(\"o_highlands\"))[\"data\"][\"climate\"][\"stats\"][\"temperature_c\"][\"mean\"];assert b<t-5,(b,t)"'
+ok "unknown climate" '[ $(code gen --out x --climate moon) = 85 ]'
+ok "bad wind" '[ $(code gen --out x --wind Q) = 85 ]'
+ok "bad layer" '[ $(code look w_highlands --layer fog) = 85 ]'
 ok "archetypes lists three" '"$B" archetypes | python3 -c "import json,sys;assert len(json.load(sys.stdin)[\"data\"])==3"'
 ok "unknown verb" '[ $(code frob) = 80 ]'
 ok "gen needs --out" '[ $(code gen --size 4) = 80 ]'

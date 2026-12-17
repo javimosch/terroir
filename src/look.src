@@ -106,3 +106,169 @@ func render_look(h, n, cell_m, sea, hmax, lake, isriver, strahler, rgb) {
         i = i + 1
     }
 }
+
+// hillshade factor 0..1 at a cell (light from the north-west, 45 degrees up)
+func shade_at(h, n, cell_m, x, y) (s) {
+    xm := x - 1
+    xp := x + 1
+    ym := y - 1
+    yp := y + 1
+    if xm < 0 { xm = 0 }
+    if ym < 0 { ym = 0 }
+    if xp > n - 1 { xp = n - 1 }
+    if yp > n - 1 { yp = n - 1 }
+    gx := (peek_f32(h, (y * n + xp) * 4) - peek_f32(h, (y * n + xm) * 4)) / (float(xp - xm) * cell_m)
+    gy := (peek_f32(h, (yp * n + x) * 4) - peek_f32(h, (ym * n + x) * 4)) / (float(yp - ym) * cell_m)
+    ex := 2.2
+    nl := sqrt(gx * gx * ex * ex + gy * gy * ex * ex + 1.0)
+    s = clampf((gx * ex * 0.5 + gy * ex * 0.5 + 0.7) / nl, 0.0, 1.0)
+}
+
+// land cover colours, indexed by class (see climate.src)
+func cover_rgb(c) (r, g, b) {
+    r = 120.0
+    g = 120.0
+    b = 120.0
+    if c == 0 {
+        r = 90.0
+        g = 140.0
+        b = 200.0
+    } else if c == 1 {
+        r = 70.0
+        g = 135.0
+        b = 205.0
+    } else if c == 2 {
+        r = 245.0
+        g = 247.0
+        b = 252.0
+    } else if c == 3 {
+        r = 150.0
+        g = 140.0
+        b = 130.0
+    } else if c == 4 {
+        r = 170.0
+        g = 180.0
+        b = 120.0
+    } else if c == 5 {
+        r = 36.0
+        g = 84.0
+        b = 58.0
+    } else if c == 6 {
+        r = 86.0
+        g = 140.0
+        b = 60.0
+    } else if c == 7 {
+        r = 60.0
+        g = 112.0
+        b = 60.0
+    } else if c == 8 {
+        r = 170.0
+        g = 190.0
+        b = 100.0
+    } else if c == 9 {
+        r = 160.0
+        g = 150.0
+        b = 96.0
+    } else if c == 10 {
+        r = 214.0
+        g = 190.0
+        b = 130.0
+    } else if c == 11 {
+        r = 100.0
+        g = 150.0
+        b = 140.0
+    }
+}
+
+// blue-white-red ramp for temperature, white-to-blue for rain: v in 0..1
+func heat_rgb(v) (r, g, b) {
+    if v < 0.5 {
+        k := v / 0.5
+        r = lerpf(60.0, 245.0, k)
+        g = lerpf(100.0, 245.0, k)
+        b = lerpf(210.0, 245.0, k)
+    } else {
+        k := (v - 0.5) / 0.5
+        r = lerpf(245.0, 205.0, k)
+        g = lerpf(245.0, 60.0, k)
+        b = lerpf(245.0, 40.0, k)
+    }
+}
+
+func wet_rgb(v) (r, g, b) {
+    r = lerpf(250.0, 20.0, v)
+    g = lerpf(245.0, 70.0, v)
+    b = lerpf(220.0, 160.0, v)
+}
+
+// layer: "landcover", "temp", "precip" or "trees"; coarse arrays have cn cells per side (cn = n / ratio)
+func render_layer(layer, h, n, cell_m, lc, tarr8, parr8, cn, tc, tb, tn, rgb) {
+    y := 0
+    for y < n {
+        x := 0
+        for x < n {
+            c := y * n + x
+            sh := shade_at(h, n, cell_m, x, y)
+            f := 0.6 + 0.6 * sh
+            r := 0.0
+            g := 0.0
+            b := 0.0
+            cls := peek_u8(lc, c)
+            if layer == "landcover" {
+                r, g, b = cover_rgb(cls)
+                if cls > 1 {
+                    r = r * f
+                    g = g * f
+                    b = b * f
+                }
+            } else if layer == "temp" || layer == "precip" {
+                ci := y * cn / n
+                cj := x * cn / n
+                if ci > cn - 1 { ci = cn - 1 }
+                if cj > cn - 1 { cj = cn - 1 }
+                if cls <= 1 {
+                    r, g, b = cover_rgb(cls)
+                } else if layer == "temp" {
+                    t := float(peek_u8(tarr8, ci * cn + cj)) / 3.0 - 40.0
+                    r, g, b = heat_rgb(clampf((t + 15.0) / 40.0, 0.0, 1.0))
+                    r = r * f
+                    g = g * f
+                    b = b * f
+                } else {
+                    p := float(peek_u8(parr8, ci * cn + cj)) * 16.0
+                    r, g, b = wet_rgb(clampf(p / 2800.0, 0.0, 1.0))
+                    r = r * f
+                    g = g * f
+                    b = b * f
+                }
+            } else {
+                // trees: conifer dark green, broadleaf light green, over a pale ground
+                ti := y / 2
+                tj := x / 2
+                if ti > tn - 1 { ti = tn - 1 }
+                if tj > tn - 1 { tj = tn - 1 }
+                fc := float(peek_u8(tc, ti * tn + tj)) / 255.0
+                fb := float(peek_u8(tb, ti * tn + tj)) / 255.0
+                r = 196.0
+                g = 190.0
+                b = 160.0
+                if cls <= 1 {
+                    r, g, b = cover_rgb(cls)
+                } else {
+                    r = lerpf(r, 30.0, fc) 
+                    g = lerpf(g, 78.0, fc)
+                    b = lerpf(b, 50.0, fc)
+                    r = lerpf(r, 110.0, fb)
+                    g = lerpf(g, 160.0, fb)
+                    b = lerpf(b, 60.0, fb)
+                    r = r * f
+                    g = g * f
+                    b = b * f
+                }
+            }
+            put(rgb, n, x, y, r, g, b)
+            x = x + 1
+        }
+        y = y + 1
+    }
+}
