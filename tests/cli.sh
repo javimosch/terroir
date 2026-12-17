@@ -81,6 +81,27 @@ assert all(x[\"type\"] in (\"bridge\",\"junction\",\"pass\") for x in c[\"chokep
 assert all(x[\"width_class\"] in (\"narrow\",\"medium\",\"wide\") for x in c[\"chokepoints\"] if \"width_class\" in x)
 assert w[\"candidates_summary\"][\"starts\"]==len(c[\"starts\"]) and w[\"nav_stats\"][\"foot_percent\"]>0"'
 ok "same seed, same candidates" 'cmp -s w_highlands/candidates.json w_again/candidates.json && cmp -s w_highlands/layers/nav.u8.z w_again/layers/nav.u8.z'
+# building lots
+ok "lots are written, valid and consistent with the settlements" 'python3 -c "
+import json,math
+w=json.load(open(\"w_dense/world.json\"));size=w[\"size_m\"]
+L=json.load(open(\"w_dense/vectors/lots.json\"))
+assert L[\"format\"]==\"terroir-lots-0\" and L[\"units\"]==\"decimetres\" and len(L[\"programmes\"])==10
+S={s[\"id\"]:s for s in json.load(open(\"w_dense/vectors/settlements.json\"))[\"settlements\"]}
+tot=0
+for e in L[\"settlements\"]:
+    s=S[e[\"id\"]];assert e[\"kind\"]==s[\"kind\"]
+    for x,y,wd,dp,rot,fl,pg in e[\"lots\"]:
+        tot+=1;assert 0<=pg<=9 and fl>=1 and wd>0 and dp>0 and 0<=rot<360
+        assert math.hypot(x/10-s[\"x\"],y/10-s[\"y\"])<=s[\"r\"]*1.25+60,(e[\"id\"],x/10,y/10)
+        assert 0<=x/10<=size and 0<=y/10<=size
+assert tot==w[\"lots_stats\"][\"lots\"] and tot>0"'
+ok "same seed, same lots" 'cmp -s w_highlands/vectors/lots.json w_again/vectors/lots.json'
+ok "every town has a church" 'python3 -c "
+import json
+L=json.load(open(\"w_dense/vectors/lots.json\"))[\"settlements\"]
+for e in L:
+    if e[\"kind\"] in (\"town\",\"city\",\"village\") and e[\"lots\"]: assert any(l[6]==8 for l in e[\"lots\"]),(e[\"id\"],e[\"kind\"])"'
 ok "dense has more settlements than sparse" 'python3 -c "
 import json
 def n(f):

@@ -18,6 +18,8 @@ vectors/rivers.json        {"format","units":"metres","pts":"x,y,z,width","river
 vectors/settlements.json  {"format","units":"metres","settlements":[{"id","name","kind":"city|town|village|hamlet","x","y","z","pop","r" (radius of the built-up area),"rot"}]}
 vectors/roads.json         {"format","units","pts":"x,y,z","roads":[{"class":"highway|main|secondary|local","w":width m,"length_km","pts":[[x,y,z],...]}]}, routed on a 128 m grid and thinned to the turns
 vectors/bridges.json       {"bridges":[{"x","y","heading":degrees,"span":river width m,"class","w":road width m}]}, where a road crosses a river of Strahler order 2 or more
+vectors/lots.json          {"format":"terroir-lots-0","units":"decimetres","lot":"x,y,width,depth,rotation_deg,floors,programme","street":"x0,y0,x1,y1","settlements":[{"id","kind","angle_deg","street_w","streets":[[x0,y0,x1,y1],...],"lots":[[x,y,w,d,rot,floors,programme],...]}]}
+                           programme: 0 house, 1 apartment, 2 shop, 3 office, 4 factory, 5 warehouse, 6 farmhouse, 7 barn, 8 church, 9 civic. A lot is a place for a building, not the building.
 layers/roads.u8.z          zlib((n/4)^2 u8), the road class on the 128 m grid: 0 none, 1 highway, 2 main, 3 secondary, 4 local
 layers/nav.u8.z            zlib(n*n u8), flags per cell: 1 foot, 2 wheels, 4 tracks, 8 buildable, 16 forest cover, 32 ford (a river of order 1 or 2 that a unit can wade; such a cell also has foot)
 candidates.json            what the game may choose from; terroir only proposes: {"chokepoints":[{type: bridge|junction|pass, x, y, width_m, width_class narrow|medium|wide, ...}],
@@ -29,9 +31,20 @@ Rivers are polylines from a head or a confluence to the next confluence or the o
 (hydraulic geometry from the drainage area). Heights under rivers are the river surface.
 
 ## What is planned (not built)
-soil, tree stands for gameplay, building lots inside settlements, a better balanced start search, world edits (craters, ruins);
+soil, tree stands for gameplay, organic street layouts and avenues in cities, a better balanced start search, world edits (craters, ruins);
 the compact tile pyramid (interpolating pyramid with a 2nd-order predictor, 16 m stored and 8 m detail synthesised: spike/RESULTS.md);
 generic interchange exports so any engine can read a world without knowing terroir: tiled 16-bit PNG heightmaps, PNG masks for land and tree cover, GeoJSON for rivers, roads and settlements.
+
+## Conventions an importer needs
+- **Coordinates:** metres, x east, y south, from the north-west corner of the world; the world is `n * cell_m` on a side (`size_m` in world.json). Lots and streets in `lots.json` are in **decimetres** (divide by 10).
+- **Grids** (`height`, `lakes`, `landcover`, `nav`): n x n cells of `cell_m` (32 m by default), row 0 is the northernmost row, and the value of cell (i, j) is for its **centre**, at ((i + 0.5) * cell_m, (j + 0.5) * cell_m). The same convention as the vectors.
+  The coarse grids (`climate_*`, `roads`) are n/4 cells of 4 * cell_m, each the mean or class of its 4 x 4 block. The tree layers are n/2 cells of 2 * cell_m.
+- **Height:** metres above the datum; the sea is at `sea` (0). A cell value is `h_min + v / 65535 * (h_max - h_min)` from the u16, both from world.json. Heights are a smooth surface: between cell centres interpolate (bilinear or better).
+- **Land cover** (`landcover`): 0 sea, 1 lake, 2 snow and ice, 3 bare rock, 4 alpine meadow and tundra, 5 conifer forest, 6 broadleaf forest, 7 mixed forest, 8 grassland, 9 scrub, 10 desert, 11 wetland.
+- **Tree cover** (`tree_conifer`, `tree_broadleaf`): 0..255 is the fraction of the cell covered by that kind of tree (255 = 100%). A renderer scatters trees from it; terroir does not place trees.
+- **Nav flags** (`nav`, bit field): 1 foot, 2 wheels, 4 tracks, 8 buildable, 16 forest cover, 32 ford. A ford cell also has foot. Flags come from slope and land cover only, not from roads or buildings.
+- **Rivers:** polylines from a head or a confluence to the next confluence or the outlet; `order` is the Strahler order; the fourth value of a point is the river width in metres there; the z of a point is the river surface height.
+- **Determinism:** the same seed, options and version give the same bytes. A different version may give a different world (the fitted defaults change): record the version (`world.json` has `generator`).
 
 ## Who reads this format
 The format above is the contract. terroir does not adopt any one game's or engine's schema. A game that wants its own world format (tiles, zone files, region graphs) writes an importer on its own side that reads
