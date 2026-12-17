@@ -17,6 +17,9 @@ terroir: world generation for RTS games as simulation data. machin (MFL), one st
 ```
 Always set `TERROIR_TELEMETRY=0` when testing.
 
+## Release
+`NOTES="..." ./release.sh` (tests, static build, push, GitHub release with the binary and its sha256). The Pages site is `docs/`: `tools/site.sh` regenerates it from real output (needs the `terroir` binary, `tools/build.sh site`, ffmpeg and jq). MIT, single public repo `javimosch/terroir`.
+
 ## Gotchas
 - The realism knobs per archetype live in `default_knob` (terrain.src) and the highlands relief default in `cmd_gen`; they come from a fit, so change them with a new fit, not by hand. Do not delete the `thermal` function when editing the file tail (it once got swallowed by a bulk replace).
 - machin: no 3-part `for`, no closures, `} else if` on one line, `exec` returns three values, `:=` is function scoped (one name, one type per function), structs are passed by value (pointers from `alloc` are shared).

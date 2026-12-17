@@ -302,26 +302,33 @@ func cmd_pack(a) {
     body := bytes("")
     count := 0
     orig_total := 0
+    erows := []string{}
     for _, nm := range names {
         data := read_file_bytes(dir + "/" + nm)
         if len(data) == 0 { continue }
         orig_total = orig_total + len(data)
+        stored_len := len(data)
         if nm == "layers/height.u16.z" {
             raw := zlib_decompress(data)
             p := alloc(len(raw) + 8)
             poke_bytes(p, 0, raw)
-            body = bytes_concat(body, pack_entry(nm, 2, len(data), height_encode(p, w.n)))
+            enc := height_encode(p, w.n)
+            stored_len = len(enc)
+            body = bytes_concat(body, pack_entry(nm, 2, len(data), enc))
             free(p)
         } else if ends(nm, ".json") {
-            body = bytes_concat(body, pack_entry(nm, 1, len(data), zlib_compress(data, 9)))
+            zc := zlib_compress(data, 9)
+            stored_len = len(zc)
+            body = bytes_concat(body, pack_entry(nm, 1, len(data), zc))
         } else {
             body = bytes_concat(body, pack_entry(nm, 0, len(data), data))
         }
         count = count + 1
+        erows = append(erows, "{\"name\":" + json(nm) + ",\"original\":" + str(len(data)) + ",\"stored\":" + str(stored_len) + "}")
     }
     file := bytes_concat(bytes("TRPK"), bytes_concat(u32le(1), bytes_concat(u32le(count), body)))
     if write_file_bytes(out, file) < 0 { die(91, "cannot write " + out) }
-    println("{\"ok\":true,\"data\":{\"file\":" + json(out) + ",\"bytes\":" + str(len(file)) + ",\"files\":" + str(count) + ",\"original_bytes\":" + str(orig_total) + ",\"ratio\":" + fnum(float(len(file)) / float(orig_total)) + "}}")
+    println("{\"ok\":true,\"data\":{\"file\":" + json(out) + ",\"bytes\":" + str(len(file)) + ",\"files\":" + str(count) + ",\"original_bytes\":" + str(orig_total) + ",\"ratio\":" + fnum(float(len(file)) / float(orig_total)) + ",\"entries\":[" + join(erows, ",") + "]}}")
     tel_report(0)
 }
 

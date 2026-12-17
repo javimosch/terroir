@@ -1,10 +1,21 @@
+<p align="center"><img src="docs/icon.svg" width="112" alt="terroir icon: contour lines, a river, a road and a settlement"></p>
+
 # terroir
 
 Worlds for RTS games, from the simulation's point of view. A seeded 50 x 50 km landscape as data (heights in metres, river network, lakes, climate, land cover and tree cover, settlements, roads and bridges), with no pictures, so any engine decides how to draw it. One small native binary, written in machin. Same seed, same bytes.
 
-**Early (0.7, local).** Terrain, rivers, lakes, climate, land cover, tree cover, settlements, roads and bridges. Plus per-cell nav flags and a candidates file (chokepoints, airfields, resources, start sites) that a game can choose from. Plus building lots (a street grid and lots with a programme and floors per settlement). `terroir pack` and `unpack` make one lossless file per world (3.5 MB for 50 km); `terroir export` writes generic files any engine can read (tiled 16-bit PNG heightmaps with shared edges, PNG masks, GeoJSON). Not yet: organic city layouts, more fitted archetypes. Not released. See [docs/REALISM.md](docs/REALISM.md) for how it compares with real landscapes, and where it does not.
+**Early (0.7, local).** Terrain, rivers, lakes, climate, land cover, tree cover, settlements, roads and bridges. Plus per-cell nav flags and a candidates file (chokepoints, airfields, resources, start sites) that a game can choose from. Plus building lots (a street grid and lots with a programme and floors per settlement). `terroir pack` and `unpack` make one lossless file per world (3.5 MB for 50 km); `terroir export` writes generic files any engine can read (tiled 16-bit PNG heightmaps with shared edges, PNG masks, GeoJSON). Not yet: organic city layouts, more fitted archetypes. **[Website](https://javimosch.github.io/terroir/)** · See [docs/REALISM.md](docs/REALISM.md) for how it compares with real landscapes, and where it does not.
 
 ![Highlands, 50 km](docs/highlands-50km.jpg)
+
+## Install
+
+```sh
+curl -fsSLO https://github.com/javimosch/terroir/releases/latest/download/terroir-linux-x86_64
+chmod +x terroir-linux-x86_64 && ./terroir-linux-x86_64 install     # puts it in ~/.local/bin; `update` keeps it current
+```
+
+Or build it: `./build.sh` (needs [machin](https://github.com/javimosch/machin)).
 
 ## Use
 
@@ -42,3 +53,11 @@ Terrain, rivers and lakes only. Only `highlands` is fitted to a real landscape; 
 Tested on Linux x86-64 only.
 
 MIT licence.
+
+## Telemetry
+Anonymous usage counts (version, OS, which verb ran, whether it failed) are sent unless you run `terroir telemetry --off` or set `TERROIR_TELEMETRY=0`; `terroir telemetry` prints exactly what would be sent.
+
+## Licence
+MIT, like [bocage](https://github.com/javimosch/bocage) and [OpenGrass](https://github.com/javimosch/opengrass). See [LICENSE](LICENSE). The worlds you make are yours.
+
+Elevation statistics in `tools/refs/` are derived from NASA SRTM data (public domain); the elevation data itself is not included.

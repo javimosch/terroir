@@ -1,0 +1,54 @@
+// site: fill {{.path}} tokens in an HTML template from a JSON context (json_get paths).
+// usage: site TEMPLATE.html OUT.html CONTEXT.json
+// Every number on the page comes from the tool's own output, so the page cannot drift from the tool.
+
+func strip_q(v) (s) {
+    s = v
+    if len(s) >= 2 && substr(s, 0, 1) == "\"" && substr(s, len(s) - 1, len(s)) == "\"" { s = substr(s, 1, len(s) - 1) }
+}
+
+func main() {
+    a := args()
+    if len(a) != 4 {
+        eprintln("usage: site TEMPLATE.html OUT.html CONTEXT.json")
+        exit(2)
+    }
+    tpl := read_file(a[1])
+    ctx := read_file(a[3])
+    if len(tpl) == 0 || len(ctx) == 0 {
+        eprintln("cannot read the template or the context")
+        exit(1)
+    }
+    out := []string{}
+    at := 0
+    missing := 0
+    for at < len(tpl) {
+        rest := substr(tpl, at, len(tpl))
+        i := index(rest, "{{")
+        if i < 0 {
+            out = append(out, rest)
+            break
+        }
+        out = append(out, substr(rest, 0, i))
+        j := index(substr(rest, i, len(rest)), "}}")
+        if j < 0 {
+            out = append(out, substr(rest, i, len(rest)))
+            break
+        }
+        tok := substr(rest, i + 2, i + j)
+        at = at + i + j + 2
+        v, e := json_get(ctx, tok)
+        if len(e) > 0 {
+            missing = missing + 1
+            eprintln("no value for {{" + tok + "}}")
+            out = append(out, "?")
+        } else {
+            out = append(out, strip_q(v))
+        }
+    }
+    if write_file(a[2], join(out, "")) < 0 {
+        eprintln("cannot write " + a[2])
+        exit(1)
+    }
+    if missing > 0 { exit(3) }
+}
