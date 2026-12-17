@@ -137,6 +137,14 @@ ok "a pack is much smaller than the folder" 'python3 -c "
 import json,os;d=json.load(open(\"o_pack\"))[\"data\"];assert d[\"ratio\"]<0.75 and os.path.getsize(\"p_dense.trk\")==d[\"bytes\"],d"'
 ok "a pack of the same world is the same bytes" '"$B" pack w_dense --out p2_dense.trk >/dev/null && cmp -s p_dense.trk p2_dense.trk'
 ok "unpack refuses a non-pack and a missing file" 'printf "nope nope nope nope" > junk.trk; [ $(code unpack junk.trk --out z) = 85 ] && [ $(code unpack missing.trk --out z) = 92 ]'
+ok "cities have avenues and every block street is a real segment" 'python3 -c "
+import json
+L=json.load(open(\"w_dense/vectors/lots.json\"))[\"settlements\"]
+c=[e for e in L if e[\"kind\"]==\"city\"]
+if c: assert len(c[0][\"avenues\"])==2 and c[0][\"avenue_w\"]>c[0][\"street_w\"]
+for e in L:
+    if e[\"kind\"] in (\"town\",\"city\",\"village\") and e[\"lots\"]: assert len(e[\"streets\"])>0
+    for s in e[\"streets\"]: assert len(s)==4"'
 ok "dense has more settlements than sparse" 'python3 -c "
 import json
 def n(f):

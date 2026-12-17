@@ -18,8 +18,8 @@ vectors/rivers.json        {"format","units":"metres","pts":"x,y,z,width","river
 vectors/settlements.json  {"format","units":"metres","settlements":[{"id","name","kind":"city|town|village|hamlet","x","y","z","pop","r" (radius of the built-up area),"rot"}]}
 vectors/roads.json         {"format","units","pts":"x,y,z","roads":[{"class":"highway|main|secondary|local","w":width m,"length_km","pts":[[x,y,z],...]}]}, routed on a 128 m grid and thinned to the turns
 vectors/bridges.json       {"bridges":[{"x","y","heading":degrees,"span":river width m,"class","w":road width m}]}, where a road crosses a river of Strahler order 2 or more
-vectors/lots.json          {"format":"terroir-lots-0","units":"decimetres","lot":"x,y,width,depth,rotation_deg,floors,programme","street":"x0,y0,x1,y1","settlements":[{"id","kind","angle_deg","street_w","streets":[[x0,y0,x1,y1],...],"lots":[[x,y,w,d,rot,floors,programme],...]}]}
-                           programme: 0 house, 1 apartment, 2 shop, 3 office, 4 factory, 5 warehouse, 6 farmhouse, 7 barn, 8 church, 9 civic. A lot is a place for a building, not the building.
+vectors/lots.json          {"format":"terroir-lots-0","units":"decimetres","lot":"x,y,width,depth,rotation_deg,floors,programme","street":"x0,y0,x1,y1","settlements":[{"id","kind","angle_deg","street_w","streets":[[x0,y0,x1,y1],...],"avenue_w","avenues":[[x0,y0,x1,y1],...],"lots":[[x,y,w,d,rot,floors,programme],...]}]}
+                           `streets` are the sides of the blocks that exist (a village is one grid; a town or city is a patchwork of districts at slightly different angles, with seams between them, two main avenues and a plaza in a city). programme: 0 house, 1 apartment, 2 shop, 3 office, 4 factory, 5 warehouse, 6 farmhouse, 7 barn, 8 church, 9 civic. A lot is a place for a building, not the building.
 layers/roads.u8.z          zlib((n/4)^2 u8), the road class on the 128 m grid: 0 none, 1 highway, 2 main, 3 secondary, 4 local
 layers/nav.u8.z            zlib(n*n u8), flags per cell: 1 foot, 2 wheels, 4 tracks, 8 buildable, 16 forest cover, 32 ford (a river of order 1 or 2 that a unit can wade; such a cell also has foot)
 candidates.json            what the game may choose from; terroir only proposes: {"chokepoints":[{type: bridge|junction|pass, x, y, width_m, width_class narrow|medium|wide, ...}],
@@ -31,7 +31,7 @@ Rivers are polylines from a head or a confluence to the next confluence or the o
 (hydraulic geometry from the drainage area). Heights under rivers are the river surface.
 
 ## What is planned (not built)
-soil, tree stands for gameplay, organic street layouts and avenues in cities, a better balanced start search, world edits (craters, ruins);
+soil, tree stands for gameplay, curved streets and a street network that joins the roads between settlements, a better balanced start search, world edits (craters, ruins);
 the compact tile pyramid (interpolating pyramid with a 2nd-order predictor, 16 m stored and 8 m detail synthesised: spike/RESULTS.md);
 
 

@@ -13,6 +13,7 @@ type Target struct {
     rb float
     sinu float
     strp float
+    land float
 }
 
 type Job struct {
@@ -51,8 +52,11 @@ func score(js, tg) (loss, summary) {
     sp := num(js, ".data.stats.height_m[1]") - num(js, ".data.stats.height_m[0]")
     rb := num(js, ".data.stats.rivers.bifurcation_ratio")
     si := num(js, ".data.stats.rivers.sinuosity")
+    lf := num(js, ".data.stats.land_fraction")
     sp2 := num(js, ".data.stats.rivers.straight_percent")
     loss = 2.0 * absf(sl - tg.slope) / tg.slope + 1.0 * absf(p9 - tg.p95) / tg.p95 + 1.5 * absf(hi - tg.hi) / 0.08 + 1.0 * absf(de - tg.dens) / tg.dens + 1.0 * absf(hk - tg.hack) / 0.08 + 1.0 * absf(sp - tg.span) / tg.span
+    // a coast has a sea: how much of the map is land
+    if tg.land < 0.99 { loss = loss + 1.5 * absf(lf - tg.land) / 0.08 }
     if tg.rb > 0.0 { loss = loss + 0.5 * absf(rb - tg.rb) / 1.5 }
     // winding rivers and few long straight runs: the square-grid artefact the other statistics cannot see
     if tg.sinu > 0.0 { loss = loss + 1.0 * absf(si - tg.sinu) / 0.08 + 1.5 * absf(sp2 - tg.strp) / 4.0 }
@@ -160,7 +164,7 @@ func main() {
         i = i + 2
     }
     tg := Target{slope: num(ref, ".stats.slope_deg.mean"), p95: num(ref, ".stats.slope_deg.p95"), hi: num(ref, ".stats.hypsometric_integral"), dens: num(ref, ".stats.rivers.drainage_density_km_per_km2"),
-        hack: (num(ref, ".stats.hack[0].hack_h") + num(ref, ".stats.hack[1].hack_h") + num(ref, ".stats.hack[2].hack_h")) / 3.0, span: num(ref, ".stats.height_m[1]") - num(ref, ".stats.height_m[0]"), rb: num(ref, ".stats.rivers.bifurcation_ratio"), sinu: num(ref, ".stats.rivers.sinuosity"), strp: num(ref, ".stats.rivers.straight_percent")}
+        hack: (num(ref, ".stats.hack[0].hack_h") + num(ref, ".stats.hack[1].hack_h") + num(ref, ".stats.hack[2].hack_h")) / 3.0, span: num(ref, ".stats.height_m[1]") - num(ref, ".stats.height_m[0]"), rb: num(ref, ".stats.rivers.bifurcation_ratio"), sinu: num(ref, ".stats.rivers.sinuosity"), strp: num(ref, ".stats.rivers.straight_percent"), land: num(ref, ".stats.land_fraction")}
     if tg.rb > 8.0 { tg.rb = 0.0 }
     if tg.slope == 0.0 {
         eprintln("the reference has no slope statistics: " + a[2])

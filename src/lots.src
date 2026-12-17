@@ -102,7 +102,9 @@ func pop_capacity(p, floors) (c)  {
     if p == 2 { c = floors }
 }
 
-// lots for every settlement. Returns the JSON text and statistics. Streets are straight segments of the grid inside the built-up radius.
+// the lots of one settlement. Hamlets are a few farmsteads. A village is one grid; a town or city is a patchwork of districts, each its own grid at a
+// slightly different angle, on a jittered lattice and kept apart by the seams between them (Voronoi cells), with main avenues and a plaza in a city.
+// Streets come from the blocks that exist, so they never run through nothing.
 func build_lots(h, n, cell_m, sea, lc, nav, slist, seed) (js, stats) {
     parts := []string{}
     counts := make([]int, 10)
@@ -137,13 +139,12 @@ func build_lots(h, n, cell_m, sea, lc, nav, slist, seed) (js, stats) {
         lfs := []int{}
         lps := []int{}
         streets := []string{}
+        avenues := []string{}
         if st.kind == "hamlet" {
-            // a few farmsteads round the centre: a house and a barn each
             nf := 2 + int(hash2(k, 21, seed + 611) * 4.0)
             f := 0
             for f < nf {
                 rad := 25.0 + hash2(k * 7 + f, 29, seed + 617) * 45.0
-                // an angle without sin/cos: pick one of the twelve directions
                 ai := int(hash2(k * 7 + f, 31, seed + 619) * 12.0) % 12
                 px := st.x + ang_cos(ai) * rad
                 py := st.y + ang_sin(ai) * rad
@@ -177,93 +178,214 @@ func build_lots(h, n, cell_m, sea, lc, nav, slist, seed) (js, stats) {
         } else {
             pitchx := bw + sw
             pitchy := bd + sw
-            ni := int(st.r / pitchx) + 1
-            nj := int(st.r / pitchy) + 1
-            // streets: the grid lines, clipped to the built-up circle
-            ii := 0 - ni
-            for ii <= ni {
-                lx := float(ii) * pitchx - pitchx * 0.5
-                if abs(lx) < st.r {
-                    hl := sqrt(st.r * st.r - lx * lx)
-                    streets = append(streets, "[" + str(int((st.x + c * lx + s * hl) * 10.0)) + "," + str(int((st.y + s * lx - c * hl) * 10.0)) + "," + str(int((st.x + c * lx - s * hl) * 10.0)) + "," + str(int((st.y + s * lx + c * hl) * 10.0)) + "]")
+            // the district centres: one for a village, a jittered lattice for a town or city
+            dcx := []float{}
+            dcy := []float{}
+            dang := []int{}
+            if st.kind == "village" {
+                dcx = append(dcx, st.x)
+                dcy = append(dcy, st.y)
+                dang = append(dang, a)
+            } else {
+                ds := 6.0 * pitchx
+                nd := int(st.r / ds) + 2
+                u := 0 - nd
+                for u <= nd {
+                    v := 0 - nd
+                    for v <= nd {
+                        jx := (hash2(u + 90, v + 90, seed + 651 + k) - 0.5) * 0.6
+                        jy := (hash2(u + 91, v + 91, seed + 653 + k) - 0.5) * 0.6
+                        lx := (float(u) + jx) * ds
+                        ly := (float(v) + jy) * ds
+                        wx := st.x + c * lx - s * ly
+                        wy := st.y + s * lx + c * ly
+                        if sqrt(lx * lx + ly * ly) < st.r + ds * 0.5 {
+                            dk := int(hash2(u + 92, v + 92, seed + 655 + k) * 3.0) - 1
+                            if u == 0 && v == 0 { dk = 0 }
+                            dcx = append(dcx, wx)
+                            dcy = append(dcy, wy)
+                            dang = append(dang, (a + dk + 12) % 12)
+                        }
+                        v = v + 1
+                    }
+                    u = u + 1
                 }
-                ii = ii + 1
             }
-            jj := 0 - nj
-            for jj <= nj {
-                ly := float(jj) * pitchy - pitchy * 0.5
-                if abs(ly) < st.r {
-                    hl := sqrt(st.r * st.r - ly * ly)
-                    streets = append(streets, "[" + str(int((st.x - c * hl - s * ly) * 10.0)) + "," + str(int((st.y - s * hl + c * ly) * 10.0)) + "," + str(int((st.x + c * hl - s * ly) * 10.0)) + "," + str(int((st.y + s * hl + c * ly) * 10.0)) + "]")
-                }
-                jj = jj + 1
-            }
-            // blocks and their lots
-            ii = 0 - ni
-            for ii <= ni {
-                jj = 0 - nj
-                for jj <= nj {
-                    lx := float(ii) * pitchx
-                    ly := float(jj) * pitchy
-                    d := sqrt(lx * lx + ly * ly)
-                    edge := st.r * (0.88 + 0.24 * hash2(ii + 50, jj + 50, seed + 631 + k))
-                    if d < edge {
-                        t := d / edge
-                        bx := st.x + c * lx - s * ly
-                        by := st.y + s * lx + c * ly
-                        fx := int(bx / cell_m)
-                        fy := int(by / cell_m)
-                        ok := fx >= 2 && fy >= 2 && fx < n - 2 && fy < n - 2
-                        if ok { ok = peek_u8(nav, fy * n + fx) & 8 > 0 }
-                        thin := 1.0
-                        if st.kind == "village" { thin = 0.62 }
-                        if ok {
-                            row := 0
-                            for row < 2 {
-                                sgn := 1.0
-                                if row == 1 { sgn = 0.0 - 1.0 }
-                                oy := sgn * (bd * 0.25)
-                                cursor := 0.0 - bw * 0.5
-                                m := 0
-                                for cursor < bw * 0.5 - 6.0 && m < 12 {
-                                    rr := hash2(ii * 131 + m * 17 + row, jj * 71 + 5, seed + 641 + k)
-                                    if rr < thin {
-                                        pr := hash2(ii * 37 + m, jj * 53 + row, seed + 643 + k)
-                                        p := pick_program(st.kind, t, pr)
-                                        lw := lot_width(p)
-                                        if cursor + lw <= bw * 0.5 {
-                                            fl := pick_floors(p, st.kind, t, hash2(ii * 11 + m, jj * 13 + row, seed + 647 + k))
-                                            qx := cursor + lw * 0.5
-                                            wx := bx + c * qx - s * oy
-                                            wy := by + s * qx + c * oy
-                                            rot := a * 15
-                                            if row == 1 { rot = rot + 180 }
-                                            ld := bd * 0.5 - 4.0
-                                            if p == 4 || p == 5 { ld = bd * 0.5 - 2.0 }
-                                            lxs = append(lxs, wx)
-                                            lys = append(lys, wy)
-                                            lws = append(lws, lw * 0.88)
-                                            lds = append(lds, ld * 0.82)
-                                            lrs = append(lrs, rot)
-                                            lfs = append(lfs, fl)
-                                            lps = append(lps, p)
-                                            counts[p] = counts[p] + 1
-                                            total = total + 1
-                                            cap_pop = cap_pop + pop_capacity(p, fl)
-                                        }
-                                        cursor = cursor + lw + 1.5
-                                    } else {
-                                        cursor = cursor + 14.0
-                                    }
-                                    m = m + 1
+            // the blocks of every district, kept only where they are in their own Voronoi cell and clear of the seam and of the avenues
+            bxs := []float{}
+            bys := []float{}
+            bas := []int{}
+            bdi := []int{}
+            bii := []int{}
+            bjj := []int{}
+            sets := []int{}
+            di := 0
+            for di < len(dcx) {
+                ca := ang_cos(dang[di])
+                sa := ang_sin(dang[di])
+                ii := 0 - 4
+                for ii <= 4 {
+                    jj := 0 - 4
+                    for jj <= 4 {
+                        lx := float(ii) * pitchx
+                        ly := float(jj) * pitchy
+                        if st.kind == "village" {
+                            // a village is one grid out to its radius
+                            lx = float(ii) * pitchx
+                            ly = float(jj) * pitchy
+                        }
+                        px := dcx[di] + ca * lx - sa * ly
+                        py := dcy[di] + sa * lx + ca * ly
+                        d := sqrt((px - st.x) * (px - st.x) + (py - st.y) * (py - st.y))
+                        edge := st.r * (0.88 + 0.24 * hash2(ii + 50 + di, jj + 50, seed + 631 + k))
+                        keep := d < edge
+                        if keep && st.kind != "village" {
+                            // nearest and second-nearest district centre
+                            d1 := 1000000000.0
+                            d2 := 1000000000.0
+                            n1 := 0 - 1
+                            q := 0
+                            for q < len(dcx) {
+                                dq := sqrt((px - dcx[q]) * (px - dcx[q]) + (py - dcy[q]) * (py - dcy[q]))
+                                if dq < d1 {
+                                    d2 = d1
+                                    d1 = dq
+                                    n1 = q
+                                } else if dq < d2 {
+                                    d2 = dq
                                 }
-                                row = row + 1
+                                q = q + 1
+                            }
+                            if n1 != di || (d2 - d1) * 0.5 < bd * 0.30 { keep = false }
+                        }
+                        if keep && st.kind == "city" {
+                            // keep the two main avenues (along the base axes) clear
+                            bx := (px - st.x) * c + (py - st.y) * s
+                            by := (py - st.y) * c - (px - st.x) * s
+                            if abs(bx) < 24.0 || abs(by) < 24.0 { keep = false }
+                        }
+                        if keep && st.kind == "city" && ii == 0 && jj == 0 && di == 0 {
+                            // the central block is a plaza
+                            keep = false
+                        }
+                        if keep {
+                            fx := int(px / cell_m)
+                            fy := int(py / cell_m)
+                            ok := fx >= 2 && fy >= 2 && fx < n - 2 && fy < n - 2
+                            if ok { ok = peek_u8(nav, fy * n + fx) & 8 > 0 }
+                            if ok {
+                                bxs = append(bxs, px)
+                                bys = append(bys, py)
+                                bas = append(bas, dang[di])
+                                bdi = append(bdi, di)
+                                bii = append(bii, ii)
+                                bjj = append(bjj, jj)
                             }
                         }
+                        jj = jj + 1
                     }
-                    jj = jj + 1
+                    ii = ii + 1
                 }
-                ii = ii + 1
+                di = di + 1
+            }
+            // which blocks exist, so that a block only draws the street sides that have no neighbour
+            have := make(map[string]int)
+            bi := 0
+            for bi < len(bxs) {
+                have[str(bdi[bi]) + ":" + str(bii[bi]) + ":" + str(bjj[bi])] = 1
+                bi = bi + 1
+            }
+            bi = 0
+            for bi < len(bxs) {
+                ca := ang_cos(bas[bi])
+                sa := ang_sin(bas[bi])
+                px := bxs[bi]
+                py := bys[bi]
+                hx := pitchx * 0.5
+                hy := pitchy * 0.5
+                dkey := str(bdi[bi]) + ":"
+                // east and south sides always; north and west where there is no neighbouring block
+                sides := []int{1, 2}
+                if have[dkey + str(bii[bi]) + ":" + str(bjj[bi] - 1)] == 0 { sides = append(sides, 3) }
+                if have[dkey + str(bii[bi] - 1) + ":" + str(bjj[bi])] == 0 { sides = append(sides, 4) }
+                for _, sd := range sides {
+                    x0 := hx
+                    y0 := 0.0 - hy
+                    x1 := hx
+                    y1 := hy
+                    if sd == 2 {
+                        x0 = 0.0 - hx
+                        y0 = hy
+                        x1 = hx
+                        y1 = hy
+                    } else if sd == 3 {
+                        x0 = 0.0 - hx
+                        y0 = 0.0 - hy
+                        x1 = hx
+                        y1 = 0.0 - hy
+                    } else if sd == 4 {
+                        x0 = 0.0 - hx
+                        y0 = 0.0 - hy
+                        x1 = 0.0 - hx
+                        y1 = hy
+                    }
+                    streets = append(streets, "[" + str(int((px + ca * x0 - sa * y0) * 10.0)) + "," + str(int((py + sa * x0 + ca * y0) * 10.0)) + "," + str(int((px + ca * x1 - sa * y1) * 10.0)) + "," + str(int((py + sa * x1 + ca * y1) * 10.0)) + "]")
+                }
+                // the lots of the block: two rows along its long sides
+                lx0 := px
+                ly0 := py
+                t := sqrt((px - st.x) * (px - st.x) + (py - st.y) * (py - st.y)) / (st.r * 1.0 + 1.0)
+                if t > 1.0 { t = 1.0 }
+                thin := 1.0
+                if st.kind == "village" { thin = 0.62 }
+                row := 0
+                for row < 2 {
+                    sgn := 1.0
+                    if row == 1 { sgn = 0.0 - 1.0 }
+                    oy := sgn * (bd * 0.25)
+                    cursor := 0.0 - bw * 0.5
+                    m := 0
+                    for cursor < bw * 0.5 - 6.0 && m < 12 {
+                        rr := hash2(bi * 131 + m * 17 + row, 71 + k, seed + 641 + k)
+                        if rr < thin {
+                            pr := hash2(bi * 37 + m, 53 + row + k, seed + 643 + k)
+                            p := pick_program(st.kind, t, pr)
+                            lw := lot_width(p)
+                            if cursor + lw <= bw * 0.5 {
+                                fl := pick_floors(p, st.kind, t, hash2(bi * 11 + m, 13 + row + k, seed + 647 + k))
+                                qx := cursor + lw * 0.5
+                                wx := lx0 + ca * qx - sa * oy
+                                wy := ly0 + sa * qx + ca * oy
+                                rot := bas[bi] * 15
+                                if row == 1 { rot = rot + 180 }
+                                ld := bd * 0.5 - 4.0
+                                if p == 4 || p == 5 { ld = bd * 0.5 - 2.0 }
+                                lxs = append(lxs, wx)
+                                lys = append(lys, wy)
+                                lws = append(lws, lw * 0.88)
+                                lds = append(lds, ld * 0.82)
+                                lrs = append(lrs, rot)
+                                lfs = append(lfs, fl)
+                                lps = append(lps, p)
+                                counts[p] = counts[p] + 1
+                                total = total + 1
+                                cap_pop = cap_pop + pop_capacity(p, fl)
+                            }
+                            cursor = cursor + lw + 1.5
+                        } else {
+                            cursor = cursor + 14.0
+                        }
+                        m = m + 1
+                    }
+                    row = row + 1
+                }
+                bi = bi + 1
+            }
+            // main avenues: through the centre along the base axes (the city) or one main street (a town)
+            if st.kind == "city" || st.kind == "town" {
+                hl := st.r * 0.95
+                avenues = append(avenues, "[" + str(int((st.x - c * hl) * 10.0)) + "," + str(int((st.y - s * hl) * 10.0)) + "," + str(int((st.x + c * hl) * 10.0)) + "," + str(int((st.y + s * hl) * 10.0)) + "]")
+                if st.kind == "city" { avenues = append(avenues, "[" + str(int((st.x + s * hl) * 10.0)) + "," + str(int((st.y - c * hl) * 10.0)) + "," + str(int((st.x - s * hl) * 10.0)) + "," + str(int((st.y + c * hl) * 10.0)) + "]") }
             }
         }
         // the church on the lot nearest the centre, and in towns and cities a civic building (school, hall, market) on the next nearest
@@ -323,7 +445,7 @@ func build_lots(h, n, cell_m, sea, lc, nav, slist, seed) (js, stats) {
             lots = append(lots, "[" + str(int(lxs[q2] * 10.0)) + "," + str(int(lys[q2] * 10.0)) + "," + str(int(lws[q2] * 10.0)) + "," + str(int(lds[q2] * 10.0)) + "," + str(lrs[q2]) + "," + str(lfs[q2]) + "," + str(lps[q2]) + "]")
             q2 = q2 + 1
         }
-        parts = append(parts, "{\"id\":\"s" + str(1000 + k) + "\",\"kind\":" + json(st.kind) + ",\"angle_deg\":" + str(a * 15) + ",\"street_w\":" + str(int(sw)) + ",\"streets\":[" + join(streets, ",") + "],\"lots\":[" + join(lots, ",") + "]}")
+        parts = append(parts, "{\"id\":\"s" + str(1000 + k) + "\",\"kind\":" + json(st.kind) + ",\"angle_deg\":" + str(a * 15) + ",\"street_w\":" + str(int(sw)) + ",\"avenue_w\":" + str(int(sw * 2.0)) + ",\"avenues\":[" + join(avenues, ",") + "],\"streets\":[" + join(streets, ",") + "],\"lots\":[" + join(lots, ",") + "]}")
         k = k + 1
     }
     plist := ""

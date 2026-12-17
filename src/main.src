@@ -506,22 +506,23 @@ func cmd_stats(a) {
 
 // the same statistics for any raw little-endian float32 height grid (a real DEM window, for comparison). Measurement only.
 func cmd_measure(a) {
-    if len(a) < 3 { die(80, "usage: terroir measure FILE.f32 --n N --cell M [--river-km2 X]") }
+    if len(a) < 3 { die(80, "usage: terroir measure FILE.f32 --n N --cell M [--river-km2 X] [--sea LEVEL]") }
     path := a[2]
     n := 0
     cell := 32.0
     river := 2.0
+    seal := 0.0 - 1000.0
     i := 3
     for i < len(a) {
         if i + 1 >= len(a) { die(80, a[i] + " needs a value") }
-        if a[i] == "--n" { n = parse_int(a[i + 1]) } else if a[i] == "--cell" { cell = parse_float(a[i + 1]) } else if a[i] == "--river-km2" { river = parse_float(a[i + 1]) } else { die(80, "unexpected argument " + a[i]) }
+        if a[i] == "--sea" { seal = parse_float(a[i + 1]) } else if a[i] == "--n" { n = parse_int(a[i + 1]) } else if a[i] == "--cell" { cell = parse_float(a[i + 1]) } else if a[i] == "--river-km2" { river = parse_float(a[i + 1]) } else { die(80, "unexpected argument " + a[i]) }
         i = i + 2
     }
     if n < 16 { die(80, "--n N (cells per side) is required") }
     m := n * n
     h := alloc(m * 4)
     if read_file_raw(path, h, m * 4) != m * 4 { die(92, "expected " + str(m * 4) + " bytes of float32 in " + path) }
-    w := World{format: "terroir-0", name: "measured", archetype: "", seed: 0, n: n, cell_m: cell, size_m: float(n) * cell, sea: 0.0 - 1000.0, h_min: 0.0, h_max: 0.0, river_km2: river, lake_count: 0}
+    w := World{format: "terroir-0", name: "measured", archetype: "", seed: 0, n: n, cell_m: cell, size_m: float(n) * cell, sea: seal, h_min: 0.0, h_max: 0.0, river_km2: river, lake_count: 0}
     nt := make_net(h, w)
     nt = analyze(h, w, nt, true, "")
     println("{\"ok\":true,\"data\":{\"file\":" + json(path) + ",\"stats\":" + stats_json(h, w, nt) + "}}")
