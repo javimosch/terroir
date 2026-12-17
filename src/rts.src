@@ -1,5 +1,5 @@
 // rts: what a strategy game needs to know that is neither a picture nor a road: which units can go where, where the chokepoints are, where an airfield could go,
-// where the resources are, and where a player could start. terroir only PROPOSES these (candidates.json); the game decides zones, fronts and starts.
+// where the resources are, and where a player could start. terroir only PROPOSES these (candidates.json); whatever uses the world decides which to take.
 
 // nav flags per 32 m cell (u8): 1 foot, 2 wheels, 4 tracks, 8 build, 16 cover (forest), 32 ford (a small river a unit can wade)
 func nav_rows(h, n, cell_m, lc, isriver, strahler, y0, y1, nav, done) {
@@ -324,7 +324,7 @@ func build_candidates(h, n, cell_m, sea, lc, nav, road, n4, bridges_json, slist,
     }
     cvf := cv_of(flats)
     zones := nbridge + njunc + npass + len(af) + len(slist)
-    js = "{\"format\":\"terroir-candidates-0\",\"note\":\"candidates only: the game owns zones, fronts and starts\",\"units\":\"metres\","
+    js = "{\"format\":\"terroir-candidates-0\",\"note\":\"candidates only: terroir proposes, the consumer chooses\",\"units\":\"metres\","
     js = js + "\"nav_flags\":{\"1\":\"foot\",\"2\":\"wheels\",\"4\":\"tracks\",\"8\":\"build\",\"16\":\"forest cover\",\"32\":\"ford (a river of order 1 or 2 a unit can wade)\"},"
     js = js + "\"chokepoints\":" + cstr(chk) + ",\"airfields\":" + cstr(af) + ",\"resources\":" + cstr(res) + ",\"starts\":" + cstr(starts) + "}"
     summary = "{\"chokepoints\":{\"bridge\":" + str(nbridge) + ",\"junction\":" + str(njunc) + ",\"pass\":" + str(npass) + "},\"airfields\":" + str(len(af)) + ",\"resources\":{\"stone\":" + str(nstone) + ",\"timber\":" + str(ntimber) + ",\"farmland\":" + str(nfarm) + ",\"ore\":" + str(nore) + "},\"starts\":" + str(len(starts)) + ",\"start_buildable_cv\":" + fmt0(cvf) + ",\"zone_candidates\":" + str(zones) + "}"

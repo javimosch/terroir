@@ -29,9 +29,13 @@ Rivers are polylines from a head or a confluence to the next confluence or the o
 (hydraulic geometry from the drainage area). Heights under rivers are the river surface.
 
 ## What is planned (not built)
-soil, tree stands for gameplay, building lots inside settlements, region adjacency (graph.json), a better balanced start search, world edits;
-the compact tile pyramid (interpolating pyramid with a 2nd-order predictor, 16 m stored and 8 m detail synthesised: spike/RESULTS.md); an `export ogworld` verb
-for Open Ground's streamer (`ogworld-1`: 2 km regions, 257 x 257 u16 posts, shared edge posts, zlib).
+soil, tree stands for gameplay, building lots inside settlements, a better balanced start search, world edits (craters, ruins);
+the compact tile pyramid (interpolating pyramid with a 2nd-order predictor, 16 m stored and 8 m detail synthesised: spike/RESULTS.md);
+generic interchange exports so any engine can read a world without knowing terroir: tiled 16-bit PNG heightmaps, PNG masks for land and tree cover, GeoJSON for rivers, roads and settlements.
+
+## Who reads this format
+The format above is the contract. terroir does not adopt any one game's or engine's schema. A game that wants its own world format (tiles, zone files, region graphs) writes an importer on its own side that reads
+`terroir-0` (or a generic export), the same way it would read any other data source. terroir takes feature requests like any tool, and decides them on its own roadmap.
 
 ## How the climate is made
 Temperature falls with height (a lapse rate, 6.5 C per km), is a little warmer on south-facing slopes and has a small noise. Rain is carried by a prevailing wind along lines across the map: the air keeps a

@@ -2,7 +2,7 @@
 
 Worlds for RTS games, from the simulation's point of view. A seeded 50 x 50 km landscape as data (heights in metres, river network, lakes, climate, land cover and tree cover, settlements, roads and bridges), with no pictures, so any engine decides how to draw it. One small native binary, written in machin. Same seed, same bytes.
 
-**Early (0.4, local).** Terrain, rivers, lakes, climate, land cover, tree cover, settlements, roads and bridges. Plus nav classes and a candidates file (chokepoints, airfields, resources, start sites). Not yet: building lots, region graph, ogworld export. Not released. See [docs/REALISM.md](docs/REALISM.md) for how it compares with real landscapes, and where it does not.
+**Early (0.4, local).** Terrain, rivers, lakes, climate, land cover, tree cover, settlements, roads and bridges. Plus per-cell nav flags and a candidates file (chokepoints, airfields, resources, start sites) that a game can choose from. Not yet: building lots inside settlements, generic export formats (tiled 16-bit PNG heightmaps, GeoJSON), more fitted archetypes. Not released. See [docs/REALISM.md](docs/REALISM.md) for how it compares with real landscapes, and where it does not.
 
 ![Highlands, 50 km](docs/highlands-50km.jpg)
 
