@@ -118,10 +118,10 @@ func clip(v, lo, hi) (r) {
     if r > hi { r = hi }
 }
 
-func names() (n) { n = []string{"relief", "erosion", "diffusion", "passes", "rolling", "jitter", "talus", "thermal", "massif", "shape", "iterations"} }
+func names() (n) { n = []string{"relief", "erosion", "diffusion", "passes", "rolling", "jitter", "talus", "thermal", "massif", "shape", "iterations", "rejitter"} }
 
 func flags(p) (s) {
-    s = " --relief " + str(p[0]) + " --erosion " + str(p[1]) + " --diffusion " + str(p[2]) + " --passes " + str(int(p[3] + 0.5)) + " --rolling " + str(p[4]) + " --jitter " + str(p[5]) + " --talus " + str(p[6]) + " --thermal " + str(int(p[7] + 0.5)) + " --massif " + str(p[8]) + " --shape " + str(p[9]) + " --iterations " + str(int(p[10] + 0.5))
+    s = " --relief " + str(p[0]) + " --erosion " + str(p[1]) + " --diffusion " + str(p[2]) + " --passes " + str(int(p[3] + 0.5)) + " --rolling " + str(p[4]) + " --jitter " + str(p[5]) + " --talus " + str(p[6]) + " --thermal " + str(int(p[7] + 0.5)) + " --massif " + str(p[8]) + " --shape " + str(p[9]) + " --iterations " + str(int(p[10] + 0.5)) + " --rejitter " + str(p[11])
 }
 
 func pjson(p) (s) {
@@ -171,12 +171,12 @@ func main() {
         exit(2)
     }
     println("target: slope " + str(tg.slope) + "/" + str(tg.p95) + " HI " + str(tg.hi) + " density " + str(tg.dens) + " hack " + str(tg.hack) + " span " + str(int(tg.span)) + " Rb " + str(tg.rb))
-    lo := []float{100.0, 0.005, 0.02, 1.0, 0.1, 0.02, 0.3, 0.0, 0.3, 0.4, 40.0}
-    hi := []float{6000.0, 0.5, 0.25, 8.0, 3.0, 0.6, 2.0, 12.0, 1.3, 3.0, 140.0}
-    best := []float{4757.97, 0.0634282, 0.121824, 4.0, 2.17618, 0.052206, 0.538184, 7.0, 0.62, 0.578349, 78.0}
-    if arch == "highlands" { best = []float{3867.8, 0.135002, 0.25, 7.0, 3.0, 0.0305538, 0.538184, 2.0, 0.62, 0.522814, 45.0} }
-    if arch == "steppe" { best = []float{450.0, 0.05, 0.2, 4.0, 1.0, 0.18, 0.8, 0.0, 0.62, 1.25, 80.0} }
-    if arch == "coast" { best = []float{1200.0, 0.05, 0.2, 4.0, 1.0, 0.18, 0.8, 0.0, 0.62, 1.25, 80.0} }
+    lo := []float{100.0, 0.005, 0.02, 1.0, 0.1, 0.02, 0.3, 0.0, 0.3, 0.4, 40.0, 0.0}
+    hi := []float{6000.0, 0.5, 0.25, 8.0, 3.0, 0.6, 2.0, 12.0, 1.3, 3.0, 140.0, 1.0}
+    best := []float{4757.97, 0.0634282, 0.121824, 4.0, 2.17618, 0.052206, 0.538184, 7.0, 0.62, 0.578349, 78.0, 0.6}
+    if arch == "highlands" { best = []float{3867.8, 0.135002, 0.25, 7.0, 3.0, 0.0305538, 0.538184, 2.0, 0.62, 0.522814, 45.0, 0.6} }
+    if arch == "steppe" { best = []float{450.0, 0.05, 0.2, 4.0, 1.0, 0.18, 0.8, 0.0, 0.62, 1.25, 80.0, 0.4} }
+    if arch == "coast" { best = []float{1200.0, 0.05, 0.2, 4.0, 1.0, 0.18, 0.8, 0.0, 0.62, 1.25, 80.0, 0.4} }
     base := "TERROIR_TELEMETRY=0 " + sq(bin) + " gen --archetype " + arch + " --size " + size
     tmp := "/tmp/terroir-fit-" + str(now())
     state := 12345

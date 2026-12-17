@@ -231,10 +231,12 @@ func erode_step(h, n, recv, order, acc, cell_m, kdt, uplift_dt) {
 }
 
 // the whole landscape: iterations of flood + accumulate + erode + a little hillslope diffusion. h holds the result, recv/order/acc the final drainage.
-func erode_world(h, n, cell_m, sea, iters, kdt, kdiff, passes, talus, tpasses, recv, order, seen, acc) {
+func erode_world(h, n, cell_m, sea, iters, kdt, kdiff, passes, talus, tpasses, rejit, seed, recv, order, seen, acc) {
     tmp := alloc(n * n * 4)
     it := 0
     for it < iters {
+        // annealing: a little fresh cell-scale noise every iteration, fading out, keeps steepest descent from locking onto the grid directions
+        if rejit > 0.0 { jitter(h, n, rejit * cell_m * (1.0 - float(it) / float(iters)), seed * 1000 + it) }
         flood(h, n, recv, order, seen, sea)
         accumulate(acc, n, recv, order)
         erode_step(h, n, recv, order, acc, cell_m, kdt, 0.0)
@@ -309,6 +311,7 @@ func default_knob(arch, name) (v) {
         if name == "massif" { v = 0.62 }
         if name == "shape" { v = 0.522814 }
         if name == "iterations" { v = 45.0 }
+        if name == "rejitter" { v = 0.0 }
         return
     }
     if name == "erosion" { v = 0.05 }
@@ -321,6 +324,7 @@ func default_knob(arch, name) (v) {
     if name == "massif" { v = 0.62 }
     if name == "shape" { v = 1.25 }
     if name == "iterations" { v = 80.0 }
+    if name == "rejitter" { v = 0.0 }
 }
 
 // thermal erosion: material slides down wherever a slope is steeper than the talus gradient (rise over run, 0.7 = 35 degrees), conserved,
