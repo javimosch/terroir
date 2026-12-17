@@ -1,0 +1,370 @@
+// rts: what a strategy game needs to know that is neither a picture nor a road: which units can go where, where the chokepoints are, where an airfield could go,
+// where the resources are, and where a player could start. terroir only PROPOSES these (candidates.json); the game decides zones, fronts and starts.
+
+// nav flags per 32 m cell (u8): 1 foot, 2 wheels, 4 tracks, 8 build, 16 cover (forest), 32 ford (a small river a unit can wade)
+func nav_rows(h, n, cell_m, lc, isriver, strahler, y0, y1, nav, done) {
+    y := y0
+    for y < y1 {
+        x := 0
+        for x < n {
+            c := y * n + x
+            cls := peek_u8(lc, c)
+            sl := slope_deg_at(h, n, cell_m, x, y)
+            f := 0
+            wet := cls == 0 || cls == 1
+            if !wet && sl < 40.0 { f = f + 1 }
+            if !wet && sl < 16.0 && cls != 2 && cls != 3 && cls != 11 { f = f + 2 }
+            if !wet && sl < 26.0 && cls != 2 && cls != 3 && cls != 11 { f = f + 4 }
+            if !wet && sl < 10.0 && cls != 2 && cls != 3 && cls != 4 && cls != 11 { f = f + 8 }
+            if cls == 5 || cls == 6 || cls == 7 { f = f + 16 }
+            if peek_u8(isriver, c) == 1 && peek_u8(strahler, c) <= 2 { f = f | 33 }
+            poke_u8(nav, c, f & 255)
+            x = x + 1
+        }
+        y = y + 1
+    }
+    done <- 1
+}
+
+func nav_fields(h, n, cell_m, lc, isriver, strahler, nav, workers) {
+    done := make(chan int)
+    k := 0
+    for k < workers {
+        go nav_rows(h, n, cell_m, lc, isriver, strahler, n * k / workers, n * (k + 1) / workers, nav, done)
+        k = k + 1
+    }
+    k = 0
+    for k < workers {
+        r := <-done
+        k = k + 1
+    }
+}
+
+// how many cells in a row are passable to wheels from (x, y) in both directions along (dx, dy), up to maxc cells each way
+func corridor_m(nav, n, cell_m, x, y, dx, dy, maxc) (w) {
+    cnt := 1
+    s := 1
+    for s <= maxc {
+        xx := x + dx * s
+        yy := y + dy * s
+        if xx < 0 || yy < 0 || xx >= n || yy >= n { break }
+        if peek_u8(nav, yy * n + xx) & 2 == 0 { break }
+        cnt = cnt + 1
+        s = s + 1
+    }
+    s = 1
+    for s <= maxc {
+        xx := x - dx * s
+        yy := y - dy * s
+        if xx < 0 || yy < 0 || xx >= n || yy >= n { break }
+        if peek_u8(nav, yy * n + xx) & 2 == 0 { break }
+        cnt = cnt + 1
+        s = s + 1
+    }
+    w = float(cnt) * cell_m
+}
+
+func width_class(w) (s) {
+    s = "wide"
+    if w < 200.0 { s = "medium" }
+    if w < 60.0 { s = "narrow" }
+}
+
+type Bridge struct {
+    x float
+    y float
+    heading float
+    span float
+    w float
+}
+
+type BridgeList struct {
+    bridges []Bridge
+}
+
+// how many road cells (any class) among the eight neighbours of a coarse cell
+func road_neighbours(road, n4, c) (k) {
+    k = 0
+    cx := c % n4
+    cy := c / n4
+    dy := 0 - 1
+    for dy <= 1 {
+        dx := 0 - 1
+        for dx <= 1 {
+            if dx != 0 || dy != 0 {
+                xx := cx + dx
+                yy := cy + dy
+                if xx >= 0 && yy >= 0 && xx < n4 && yy < n4 && peek_u8(road, yy * n4 + xx) > 0 { k = k + 1 }
+            }
+            dx = dx + 1
+        }
+        dy = dy + 1
+    }
+}
+
+func has_near(xs, ys, x, y, r) (yes) {
+    yes = false
+    i := 0
+    for i < len(xs) {
+        if abs(xs[i] - x) < r && abs(ys[i] - y) < r { yes = true }
+        i = i + 1
+    }
+}
+
+func cstr(items) (s) { s = "[" + join(items, ",") + "]" }
+
+// the candidates file: chokepoints, airfield and resource sites, start candidates, and a summary for the statistics
+func build_candidates(h, n, cell_m, sea, lc, nav, road, n4, bridges_json, slist, seed) (js, summary) {
+    cell4 := cell_m * 4.0
+    h4 := alloc(n4 * n4 * 4)
+    coarse_heights(h, n, n4, h4)
+    chk := []string{}
+    cx := []float{}
+    cy := []float{}
+    nbridge := 0
+    bl := parse("{\"bridges\":" + bridges_json + "}", BridgeList{})
+    for _, b := range bl.bridges {
+        // a chokepoint is a crossing a vehicle cannot simply wade: a river 12 m wide or more
+        if b.span < 12.0 { continue }
+        // across the river: perpendicular to the heading
+        hd := b.heading * 0.017453292519943295
+        w := corridor_m(nav, n, cell_m, int(b.x / cell_m), int(b.y / cell_m), 0, 1, 40)
+        if abs(sin(hd)) < 0.5 { w = corridor_m(nav, n, cell_m, int(b.x / cell_m), int(b.y / cell_m), 1, 0, 40) }
+        chk = append(chk, "{\"type\":\"bridge\",\"x\":" + fmt0(b.x) + ",\"y\":" + fmt0(b.y) + ",\"width_m\":" + fmt0(b.w) + ",\"span_m\":" + fmt0(b.span) + ",\"width_class\":" + json(width_class(b.w * 3.0)) + "}")
+        cx = append(cx, b.x)
+        cy = append(cy, b.y)
+        nbridge = nbridge + 1
+    }
+    // junctions: road cells with three or more road neighbours, one per 800 m
+    njunc := 0
+    i := 0
+    for i < n4 * n4 {
+        if peek_u8(road, i) > 0 && road_neighbours(road, n4, i) >= 3 {
+            x := (float(i % n4) + 0.5) * cell4
+            y := (float(i / n4) + 0.5) * cell4
+            if !has_near(cx, cy, x, y, 800.0) {
+                chk = append(chk, "{\"type\":\"junction\",\"x\":" + fmt0(x) + ",\"y\":" + fmt0(y) + ",\"class\":" + json(road_class_name(peek_u8(road, i))) + "}")
+                cx = append(cx, x)
+                cy = append(cy, y)
+                njunc = njunc + 1
+            }
+        }
+        i = i + 1
+    }
+    // passes: the highest road cell within 1.3 km along the road, with a clear drop (60 m or more) to the lowest road cell around it
+    npass := 0
+    i = 0
+    for i < n4 * n4 {
+        if peek_u8(road, i) > 0 {
+            x0 := i % n4
+            y0 := i / n4
+            hh := peek_f32(h4, i * 4)
+            hmax := hh
+            hmin := hh
+            dy := 0 - 10
+            for dy <= 10 {
+                dx := 0 - 10
+                for dx <= 10 {
+                    xx := x0 + dx
+                    yy := y0 + dy
+                    if xx >= 0 && yy >= 0 && xx < n4 && yy < n4 && dx * dx + dy * dy <= 100 && peek_u8(road, yy * n4 + xx) > 0 {
+                        v := peek_f32(h4, (yy * n4 + xx) * 4)
+                        if v > hmax { hmax = v }
+                        if v < hmin { hmin = v }
+                    }
+                    dx = dx + 1
+                }
+                dy = dy + 1
+            }
+            if hh >= hmax && hmax - hmin >= 60.0 {
+                x := (float(x0) + 0.5) * cell4
+                y := (float(y0) + 0.5) * cell4
+                if !has_near(cx, cy, x, y, 1500.0) {
+                    w := corridor_m(nav, n, cell_m, int(x / cell_m), int(y / cell_m), 1, 0, 50)
+                    w2 := corridor_m(nav, n, cell_m, int(x / cell_m), int(y / cell_m), 0, 1, 50)
+                    if w2 < w { w = w2 }
+                    chk = append(chk, "{\"type\":\"pass\",\"x\":" + fmt0(x) + ",\"y\":" + fmt0(y) + ",\"z\":" + fmt0(hh) + ",\"width_m\":" + fmt0(w) + ",\"width_class\":" + json(width_class(w)) + "}")
+                    cx = append(cx, x)
+                    cy = append(cy, y)
+                    npass = npass + 1
+                }
+            }
+        }
+        i = i + 1
+    }
+    // airfields: a flat disc about 800 m across within 10 km of a settlement
+    af := []string{}
+    ax := []float{}
+    ay := []float{}
+    i = 0
+    for i < n4 * n4 && len(af) < 8 {
+        x0 := i % n4
+        y0 := i / n4
+        if x0 > 31 && y0 > 31 && x0 < n4 - 31 && y0 < n4 - 31 && x0 % 3 == 0 && y0 % 3 == 0 {
+            flat := 0
+            tot := 0
+            dy := 0 - 6
+            for dy <= 6 {
+                dx := 0 - 6
+                for dx <= 6 {
+                    if dx * dx + dy * dy <= 36 {
+                        tot = tot + 1
+                        if slope_deg_at(h4, n4, cell4, x0 + dx, y0 + dy) < 2.5 && cover_ok_flat(lc, n, (y0 + dy) * 4 + 2, (x0 + dx) * 4 + 2) { flat = flat + 1 }
+                    }
+                    dx = dx + 1
+                }
+                dy = dy + 1
+            }
+            if flat * 100 >= tot * 96 {
+                x := (float(x0) + 0.5) * cell4
+                y := (float(y0) + 0.5) * cell4
+                near := false
+                for _, s := range slist { if abs(s.x - x) < 10000.0 && abs(s.y - y) < 10000.0 && (s.kind == "town" || s.kind == "city") { near = true } }
+                if near && !has_near(ax, ay, x, y, 6000.0) {
+                    af = append(af, "{\"type\":\"airfield\",\"x\":" + fmt0(x) + ",\"y\":" + fmt0(y) + ",\"z\":" + fmt0(peek_f32(h4, i * 4)) + ",\"flat_percent\":" + str(flat * 100 / tot) + "}")
+                    ax = append(ax, x)
+                    ay = append(ay, y)
+                }
+            }
+        }
+        i = i + 1
+    }
+    // resources, deterministic from terrain and a hash: stone where there is rock beside a road, timber in dense forest, farmland on flat fertile ground, ore in high rock
+    res := []string{}
+    rx := []float{}
+    ry := []float{}
+    nstone := 0
+    ntimber := 0
+    nfarm := 0
+    nore := 0
+    i = 0
+    for i < n4 * n4 {
+        x0 := i % n4
+        y0 := i / n4
+        if x0 > 6 && y0 > 6 && x0 < n4 - 6 && y0 < n4 - 6 && x0 % 4 == 0 && y0 % 4 == 0 {
+            cls := peek_u8(lc, (y0 * 4 + 2) * n + x0 * 4 + 2)
+            x := (float(x0) + 0.5) * cell4
+            y := (float(y0) + 0.5) * cell4
+            r := hash2(x0, y0, seed + 503)
+            kind := ""
+            if cls == 3 && r < 0.05 && nstone < 24 { kind = "stone" }
+            if (cls == 5 || cls == 6) && r < 0.012 && ntimber < 30 { kind = "timber" }
+            if cls == 8 && peek_u8(nav, (y0 * 4 + 2) * n + x0 * 4 + 2) & 8 > 0 && r < 0.02 && nfarm < 30 { kind = "farmland" }
+            if (cls == 3 || cls == 4) && peek_f32(h4, i * 4) - sea > 1200.0 && r < 0.03 && nore < 16 { kind = "ore" }
+            if len(kind) > 0 && !has_near(rx, ry, x, y, 1800.0) {
+                res = append(res, "{\"type\":" + json(kind) + ",\"x\":" + fmt0(x) + ",\"y\":" + fmt0(y) + ",\"z\":" + fmt0(peek_f32(h4, i * 4)) + "}")
+                rx = append(rx, x)
+                ry = append(ry, y)
+                if kind == "stone" { nstone = nstone + 1 } else if kind == "timber" { ntimber = ntimber + 1 } else if kind == "farmland" { nfarm = nfarm + 1 } else { nore = nore + 1 }
+            }
+        }
+        i = i + 1
+    }
+    // start candidates: farthest-point sampling among villages and towns, then what each one has around it
+    cand := []int{}
+    k := 0
+    for k < len(slist) {
+        if slist[k].kind == "village" || slist[k].kind == "town" { cand = append(cand, k) }
+        k = k + 1
+    }
+    starts := []string{}
+    chosen := []int{}
+    flats := []float{}
+    forests := []float{}
+    if len(cand) > 0 {
+        chosen = append(chosen, cand[0])
+        for len(chosen) < 4 && len(chosen) < len(cand) {
+            bi := 0 - 1
+            bd := 0.0
+            for _, c := range cand {
+                dmin := 1000000000.0
+                for _, ch := range chosen {
+                    ddx := slist[c].x - slist[ch].x
+                    ddy := slist[c].y - slist[ch].y
+                    dd := sqrt(ddx * ddx + ddy * ddy)
+                    if dd < dmin { dmin = dd }
+                }
+                if dmin > bd {
+                    bd = dmin
+                    bi = c
+                }
+            }
+            if bi < 0 { break }
+            chosen = append(chosen, bi)
+        }
+        for _, ci := range chosen {
+            sx := int(slist[ci].x / cell_m)
+            sy := int(slist[ci].y / cell_m)
+            rr := int(2500.0 / cell_m)
+            tot := 0
+            bld := 0
+            fo := 0
+            dy := 0 - rr
+            for dy <= rr {
+                dx := 0 - rr
+                for dx <= rr {
+                    xx := sx + dx
+                    yy := sy + dy
+                    if xx >= 0 && yy >= 0 && xx < n && yy < n && dx * dx + dy * dy <= rr * rr {
+                        tot = tot + 1
+                        f := peek_u8(nav, yy * n + xx)
+                        if f & 8 > 0 { bld = bld + 1 }
+                        if f & 16 > 0 { fo = fo + 1 }
+                    }
+                    dx = dx + 1
+                }
+                dy = dy + 1
+            }
+            fa := float(bld) * cell_m * cell_m / 1000000.0
+            ff := 100.0 * float(fo) / float(tot + 1)
+            flats = append(flats, fa)
+            forests = append(forests, ff)
+            starts = append(starts, "{\"settlement\":" + json(slist[ci].name) + ",\"x\":" + fmt0(slist[ci].x) + ",\"y\":" + fmt0(slist[ci].y) + ",\"buildable_km2_within_2_5km\":" + fmt0(fa) + ",\"forest_percent\":" + fmt0(ff) + "}")
+        }
+    }
+    cvf := cv_of(flats)
+    zones := nbridge + njunc + npass + len(af) + len(slist)
+    js = "{\"format\":\"terroir-candidates-0\",\"note\":\"candidates only: the game owns zones, fronts and starts\",\"units\":\"metres\","
+    js = js + "\"nav_flags\":{\"1\":\"foot\",\"2\":\"wheels\",\"4\":\"tracks\",\"8\":\"build\",\"16\":\"forest cover\",\"32\":\"ford (a river of order 1 or 2 a unit can wade)\"},"
+    js = js + "\"chokepoints\":" + cstr(chk) + ",\"airfields\":" + cstr(af) + ",\"resources\":" + cstr(res) + ",\"starts\":" + cstr(starts) + "}"
+    summary = "{\"chokepoints\":{\"bridge\":" + str(nbridge) + ",\"junction\":" + str(njunc) + ",\"pass\":" + str(npass) + "},\"airfields\":" + str(len(af)) + ",\"resources\":{\"stone\":" + str(nstone) + ",\"timber\":" + str(ntimber) + ",\"farmland\":" + str(nfarm) + ",\"ore\":" + str(nore) + "},\"starts\":" + str(len(starts)) + ",\"start_buildable_cv\":" + fmt0(cvf) + ",\"zone_candidates\":" + str(zones) + "}"
+    free(h4)
+}
+
+func cover_ok_flat(lc, n, y, x) (ok) {
+    c := peek_u8(lc, y * n + x)
+    ok = c != 0 && c != 1 && c != 2 && c != 3 && c != 11
+}
+
+// coefficient of variation (stddev / mean), a measure of how unequal the start sites are
+func cv_of(v) (cv) {
+    cv = 0.0
+    if len(v) < 2 { return }
+    s := 0.0
+    for _, x := range v { s = s + x }
+    mean := s / float(len(v))
+    if mean <= 0.0 { return }
+    q := 0.0
+    for _, x := range v { q = q + (x - mean) * (x - mean) }
+    cv = sqrt(q / float(len(v))) / mean
+}
+
+func nav_stats(nav, n) (js) {
+    m := n * n
+    foot := 0
+    wheels := 0
+    tracks := 0
+    build := 0
+    cover := 0
+    i := 0
+    for i < m {
+        f := peek_u8(nav, i)
+        if f & 1 > 0 { foot = foot + 1 }
+        if f & 2 > 0 { wheels = wheels + 1 }
+        if f & 4 > 0 { tracks = tracks + 1 }
+        if f & 8 > 0 { build = build + 1 }
+        if f & 16 > 0 { cover = cover + 1 }
+        i = i + 1
+    }
+    js = "{\"foot_percent\":" + fmt0(100.0 * float(foot) / float(m)) + ",\"wheels_percent\":" + fmt0(100.0 * float(wheels) / float(m)) + ",\"tracks_percent\":" + fmt0(100.0 * float(tracks) / float(m)) + ",\"buildable_percent\":" + fmt0(100.0 * float(build) / float(m)) + ",\"forest_cover_percent\":" + fmt0(100.0 * float(cover) / float(m)) + "}"
+}

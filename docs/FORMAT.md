@@ -19,6 +19,9 @@ vectors/settlements.json  {"format","units":"metres","settlements":[{"id","name"
 vectors/roads.json         {"format","units","pts":"x,y,z","roads":[{"class":"highway|main|secondary|local","w":width m,"length_km","pts":[[x,y,z],...]}]}, routed on a 128 m grid and thinned to the turns
 vectors/bridges.json       {"bridges":[{"x","y","heading":degrees,"span":river width m,"class","w":road width m}]}, where a road crosses a river of Strahler order 2 or more
 layers/roads.u8.z          zlib((n/4)^2 u8), the road class on the 128 m grid: 0 none, 1 highway, 2 main, 3 secondary, 4 local
+layers/nav.u8.z            zlib(n*n u8), flags per cell: 1 foot, 2 wheels, 4 tracks, 8 buildable, 16 forest cover, 32 ford (a river of order 1 or 2 that a unit can wade; such a cell also has foot)
+candidates.json            what the game may choose from; terroir only proposes: {"chokepoints":[{type: bridge|junction|pass, x, y, width_m, width_class narrow|medium|wide, ...}],
+                           "airfields":[{x,y,z,flat_percent}], "resources":[{type: stone|timber|farmland|ore, x,y,z}], "starts":[{settlement,x,y,buildable_km2_within_2_5km,forest_percent}], "nav_flags"}
 preview.png                optional, `gen --look`; `look --layer height|landcover|temp|precip|trees` draws roads and settlements over any layer
 ```
 
@@ -26,7 +29,7 @@ Rivers are polylines from a head or a confluence to the next confluence or the o
 (hydraulic geometry from the drainage area). Heights under rivers are the river surface.
 
 ## What is planned (not built)
-soil, tree stands for gameplay, building lots inside settlements, resources, nav classes per cell, chokepoints and balanced start positions, region adjacency, world edits;
+soil, tree stands for gameplay, building lots inside settlements, region adjacency (graph.json), a better balanced start search, world edits;
 the compact tile pyramid (interpolating pyramid with a 2nd-order predictor, 16 m stored and 8 m detail synthesised: spike/RESULTS.md); an `export ogworld` verb
 for Open Ground's streamer (`ogworld-1`: 2 km regions, 257 x 257 u16 posts, shared edge posts, zlib).
 
@@ -42,3 +45,9 @@ Settlements are placed by tier, each tier taking the best remaining places and b
 populations falling off like rank to the power -0.8), villages (2 km apart) and hamlets (0.8 km apart); the count scales with area (about 8 towns, 120 villages and 300 hamlets in 2,500 km2 at "normal").
 Roads are A* routes over a cost grid (slope squared, forest, scrub and wetland costs, a toll for crossing a river by its order, impassable water, rock and cliffs) that reuse existing roads at a quarter of the cost,
 so trunk routes form on their own: city and towns are joined by a minimum spanning tree (highways at the city, main roads between towns), then each village and hamlet joins the nearest connected settlement.
+
+## How the RTS candidates are made
+Nav flags come from slope and land cover per 32 m cell (foot under 40 degrees, wheels under 16, tracks under 26, building ground under 10 degrees; never on water, snow, bare rock or wetland for vehicles).
+Chokepoints: a bridge where a road crosses a river 12 m wide or more; a junction where three or more roads meet; a pass where a road reaches a local height maximum with a 60 m or deeper drop around it. Each carries the width of the clear corridor across it.
+Airfields are flat discs (under 2.5 degrees over 96% of about 800 m across) within 10 km of a town. Resources are deterministic from terrain and a hash: stone in bare rock, timber in forest, farmland on flat fertile ground, ore in high rock.
+Start candidates are four settlements chosen farthest apart, each reported with its buildable area and forest share within 2.5 km, so an unbalanced map is visible as a large `start_buildable_cv` in the statistics. This is a first cut, not a balancing algorithm.

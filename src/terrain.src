@@ -239,7 +239,7 @@ func erode_world(h, n, cell_m, sea, iters, kdt, kdiff, passes, talus, tpasses, r
         erode_step(h, n, recv, order, acc, cell_m, kdt, 0.0)
         p := 0
         for p < tpasses {
-            thermal(h, n, cell_m, talus, 0.4, tmp)
+            thermal(h, n, cell_m, talus, 0.24, tmp)
             p = p + 1
         }
         if kdiff > 0.0 {
@@ -322,6 +322,7 @@ func default_knob(arch, name) (v) {
 
 // thermal erosion: material slides down wherever a slope is steeper than the talus gradient (rise over run, 0.7 = 35 degrees), conserved,
 // so steep faces stay steep up to the angle of repose and only the overhang goes. Interior cells only. tmp is scratch (n*n f32).
+// Stability: a cell has eight neighbours and each transfer is 0.5 * rate * excess, so rate must stay under 0.25 or the update amplifies (it did, at 0.4).
 func thermal(h, n, cell_m, talus, rate, tmp) {
     m := n * n
     i := 0
@@ -365,6 +366,21 @@ func thermal(h, n, cell_m, talus, rate, tmp) {
     i = 0
     for i < m {
         poke_f32(h, i * 4, peek_f32(h, i * 4) + peek_f32(tmp, i * 4))
+        i = i + 1
+    }
+}
+
+// true if every height is a sane finite number (a runaway erosion shows up as huge values or NaN)
+func heights_ok(h, n) (ok) {
+    ok = true
+    m := n * n
+    i := 0
+    for i < m {
+        v := peek_f32(h, i * 4)
+        if !(v > 0.0 - 20000.0 && v < 20000.0) {
+            ok = false
+            return
+        }
         i = i + 1
     }
 }

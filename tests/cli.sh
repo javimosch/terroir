@@ -67,6 +67,20 @@ n4=w[\"n\"]//4;m=zlib.decompress(open(\"w_dense/layers/roads.u8.z\",\"rb\").read
 ok "settlement statistics are printed and stored" 'python3 -c "
 import json;d=json.load(open(\"o_dense\"))[\"data\"][\"settlements\"];assert d[\"settlements\"][\"hamlet\"]>=0 and d[\"roads\"][\"count\"]>=1
 w=json.load(open(\"w_dense/world.json\"));assert w[\"settlement_stats\"][\"roads\"][\"count\"]==d[\"roads\"][\"count\"]"'
+# nav layer and candidates
+ok "nav layer and candidates are written and consistent" 'python3 -c "
+import json,zlib
+w=json.load(open(\"w_dense/world.json\"));n=w[\"n\"];size=w[\"size_m\"]
+nav=zlib.decompress(open(\"w_dense/layers/nav.u8.z\",\"rb\").read());assert len(nav)==n*n
+assert all(not(v&2) or v&1 for v in nav[::97]), \"wheels implies foot\"
+assert all(not(v&4) or v&1 for v in nav[::97])
+c=json.load(open(\"w_dense/candidates.json\"));assert c[\"format\"]==\"terroir-candidates-0\" and \"nav_flags\" in c
+for k in (\"chokepoints\",\"airfields\",\"resources\",\"starts\"): assert isinstance(c[k],list)
+assert all(0<=x[\"x\"]<=size and 0<=x[\"y\"]<=size for k in (\"chokepoints\",\"airfields\",\"resources\") for x in c[k])
+assert all(x[\"type\"] in (\"bridge\",\"junction\",\"pass\") for x in c[\"chokepoints\"])
+assert all(x[\"width_class\"] in (\"narrow\",\"medium\",\"wide\") for x in c[\"chokepoints\"] if \"width_class\" in x)
+assert w[\"candidates_summary\"][\"starts\"]==len(c[\"starts\"]) and w[\"nav_stats\"][\"foot_percent\"]>0"'
+ok "same seed, same candidates" 'cmp -s w_highlands/candidates.json w_again/candidates.json && cmp -s w_highlands/layers/nav.u8.z w_again/layers/nav.u8.z'
 ok "dense has more settlements than sparse" 'python3 -c "
 import json
 def n(f):
