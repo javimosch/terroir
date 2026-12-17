@@ -1,0 +1,1 @@
+{"archetype":"highlands","reference":"tools/refs/alps.json","size_km":50,"iterations":80,"loss":3.42361,"unseen_seed_mean_loss":3.7151,"params":{"relief":4455.66,"erosion":0.0633004,"diffusion":0.0880732,"passes":4,"rolling":1.94807,"jitter":0.0378769,"talus":0.951104,"thermal":4},"validation":[{"seed":108,"loss":3.21641},{"seed":209,"loss":4.4064},{"seed":310,"loss":3.52248}]}

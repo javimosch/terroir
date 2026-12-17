@@ -4,3 +4,4 @@ spike/bench
 spike/bench.mfl
 spike/enc.err
 *.mfl
+tools/bin/

@@ -17,21 +17,24 @@ settlements and roads are planned), with no pictures, so any engine decides how 
 ./terroir guide                                         # JSON, for agents
 ```
 
-A 50 km world at 32 m (1563 x 1563 cells) takes about 31 s on 8 cores and 66 MB of memory; `--size 10 --iterations 40` is a half-second test. Archetypes: `highlands`, `coast`, `steppe`.
+A 50 km world at 32 m (1563 x 1563 cells) takes about 53 s on 8 cores and 66 MB of memory; `--size 10 --iterations 40` is a half-second test. Archetypes: `highlands`, `coast`, `steppe`.
 
 ## How the land is made
 1. A base landscape for the archetype: a massif, or a sea on one side, or rolling steppe, plus kilometre-scale rolling relief so the plains are not planes.
-2. 80 iterations of stream-power erosion (Braun and Willett's implicit scheme, 32 m cells) on a pit-filled surface (priority-flood), with hillslope diffusion, so valleys are cut by the water that drains them.
+2. 80 iterations of stream-power erosion (Braun and Willett's implicit scheme, 32 m cells) on a pit-filled surface (priority-flood), with thermal erosion (steep faces stay at the angle of repose) and a little hillslope diffusion, so valleys are cut by the water that drains them.
 3. Rivers are the cells that drain at least 2 km2, joined into segments between confluences, with Strahler order and width. Lakes are the big flats left where a depression was filled.
 
 All of it uses only `+ - * / floor abs sqrt` and integer hashing, so a seed gives the same world on any machine (checked on one machine so far).
+
+## Realism
+The `highlands` archetype is fitted to a real Alpine window by `tools/fit`: mean slope 24.1 deg (real 24.3), 95th percentile 46 (46), relief 3.2 km (3.2), Hack's exponent 0.58 (0.57), on seeds the fit never saw. Its drainage density and hypsometric integral are still off: [docs/REALISM.md](docs/REALISM.md).
 
 ## Measured (2026-12-17, `spike/RESULTS.md`)
 Whole-world terrain at 8 m is 39M cells: noise 2.3 s on 8 workers, global drainage 7.6 s. Real SRTM terrain compresses to about 1.0-1.4 MiB per 50 km at 32 m (0.5 m precision):
 the plan is to store 16 m or 32 m terrain and synthesise 8 m detail. Version 0 stores plain zlib u16 (4.6 MB at 32 m): see [docs/FORMAT.md](docs/FORMAT.md).
 
 ## Limits
-Terrain, rivers and lakes only. The "highlands" archetype is hills-steep, not alpine. The straight-line drainage artefacts of square-grid flow routing are reduced, not gone.
+Terrain, rivers and lakes only. Only `highlands` is fitted to a real landscape; `coast` and `steppe` are first guesses. The straight-line drainage artefacts of square-grid flow routing are reduced, not gone.
 Tested on Linux x86-64 only.
 
 MIT licence.

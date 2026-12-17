@@ -46,7 +46,7 @@ func version() (s) { s = "0.1.0" }
 
 func guide_lines() (t) {
     t = []string{}
-    t = append(t, "terroir gen [--archetype A] [--seed N] [--size KM] [--cell M] [--relief M] [--iterations N] [--river-km2 X] [--name NAME] [--out DIR] [--look]")
+    t = append(t, "terroir gen [--archetype A] [--seed N] [--size KM] [--cell M] [--relief M] [--iterations N] [--river-km2 X] [--erosion K] [--diffusion K] [--passes N] [--rolling X] [--jitter X] [--talus G] [--thermal N] [--name NAME] [--out DIR] [--look]")
     t = append(t, "    make a world: terrain eroded by its own rivers, a river network, statistics; writes DIR/world.json, layers/, vectors/")
     t = append(t, "terroir look DIR [--out FILE.png]   a top-down preview (hillshade, tint, sea, rivers)")
     t = append(t, "terroir stats DIR                    slope, hypsometry, drainage and Hack's law, to compare with real landscapes")
@@ -88,7 +88,7 @@ func guide(human) {
 
 func help_json() {
     j := "{\"ok\":true,\"tool\":\"terroir\",\"version\":" + json(version()) + ",\"output\":\"json\",\"commands\":{"
-    j = j + "\"gen\":{\"args\":[],\"flags\":[\"--archetype A\",\"--seed N\",\"--size KM\",\"--cell M\",\"--relief M\",\"--iterations N\",\"--river-km2 X\",\"--name NAME\",\"--out DIR\",\"--look\"],\"auth\":false},"
+    j = j + "\"gen\":{\"args\":[],\"flags\":[\"--archetype A\",\"--seed N\",\"--size KM\",\"--cell M\",\"--relief M\",\"--iterations N\",\"--river-km2 X\",\"--erosion K\",\"--diffusion K\",\"--passes N\",\"--rolling X\",\"--jitter X\",\"--talus G\",\"--thermal N\",\"--name NAME\",\"--out DIR\",\"--look\"],\"auth\":false},"
     j = j + "\"look\":{\"args\":[\"DIR\"],\"flags\":[\"--out FILE.png\"],\"auth\":false},\"stats\":{\"args\":[\"DIR\"],\"auth\":false},\"archetypes\":{\"args\":[],\"auth\":false},"
     j = j + "\"guide\":{\"args\":[],\"flags\":[\"--human\"],\"auth\":false},\"help-json\":{\"args\":[],\"auth\":false},\"version\":{\"args\":[],\"auth\":false},"
     j = j + "\"telemetry\":{\"args\":[],\"flags\":[\"--off\",\"--on\"],\"auth\":false},\"update\":{\"args\":[],\"flags\":[\"--check\",\"--force\"],\"auth\":false},"
@@ -254,6 +254,13 @@ func cmd_gen(a) {
     relief := 0.0
     iters := 80
     river := 2.0
+    kdt := 0.0
+    kdiff := 0.0
+    passes := 0
+    roll := 0.0
+    jit := 0.0
+    talus := 0.0
+    tpasses := 0 - 1
     name := "world"
     out := ""
     look := false
@@ -268,7 +275,7 @@ func cmd_gen(a) {
             continue
         }
         if i + 1 >= len(a) { die(80, f + " needs a value") }
-        if f == "--archetype" { arch = v } else if f == "--seed" { seed = parse_int(v) } else if f == "--size" { size_km = parse_float(v) } else if f == "--cell" { cell = parse_float(v) } else if f == "--relief" { relief = parse_float(v) } else if f == "--iterations" { iters = parse_int(v) } else if f == "--river-km2" { river = parse_float(v) } else if f == "--name" { name = v } else if f == "--out" { out = v } else { die(80, "unexpected argument " + f) }
+        if f == "--archetype" { arch = v } else if f == "--seed" { seed = parse_int(v) } else if f == "--size" { size_km = parse_float(v) } else if f == "--cell" { cell = parse_float(v) } else if f == "--relief" { relief = parse_float(v) } else if f == "--iterations" { iters = parse_int(v) } else if f == "--river-km2" { river = parse_float(v) } else if f == "--erosion" { kdt = parse_float(v) } else if f == "--diffusion" { kdiff = parse_float(v) } else if f == "--passes" { passes = parse_int(v) } else if f == "--rolling" { roll = parse_float(v) } else if f == "--jitter" { jit = parse_float(v) } else if f == "--talus" { talus = parse_float(v) } else if f == "--thermal" { tpasses = parse_int(v) } else if f == "--name" { name = v } else if f == "--out" { out = v } else { die(80, "unexpected argument " + f) }
         i = i + 2
     }
     if !is_archetype(arch) { die(85, "unknown archetype " + arch + " (terroir archetypes)") }
@@ -278,23 +285,38 @@ func cmd_gen(a) {
     if river < 0.05 || river > 1000.0 { die(85, "--river-km2 is 0.05..1000") }
     if len(out) == 0 { die(80, "--out DIR is required") }
     if relief == 0.0 {
-        relief = 1800.0
+        relief = 4455.66
         if arch == "coast" { relief = 1200.0 }
         if arch == "steppe" { relief = 450.0 }
     }
     if relief < 50.0 || relief > 6000.0 { die(85, "--relief is 50..6000 m") }
+    // the realism knobs: 0 means the archetype's own value (fitted to real landscapes, see docs/REALISM.md)
+    if kdt == 0.0 { kdt = default_knob(arch, "erosion") }
+    if kdiff == 0.0 { kdiff = default_knob(arch, "diffusion") }
+    if passes == 0 { passes = int(default_knob(arch, "passes")) }
+    if roll == 0.0 { roll = default_knob(arch, "rolling") }
+    if jit == 0.0 { jit = default_knob(arch, "jitter") }
+    if talus == 0.0 { talus = default_knob(arch, "talus") }
+    if tpasses < 0 { tpasses = int(default_knob(arch, "thermal")) }
+    if talus < 0.1 || talus > 3.0 { die(85, "--talus is 0.1..3 (rise over run, 0.7 = 35 degrees)") }
+    if tpasses > 12 { die(85, "--thermal is 0..12") }
+    if kdt <= 0.0 || kdt > 5.0 { die(85, "--erosion is 0..5") }
+    if kdiff <= 0.0 || kdiff > 0.25 { die(85, "--diffusion is 0..0.25") }
+    if passes < 1 || passes > 12 { die(85, "--passes is 1..12") }
+    if roll < 0.0 || roll > 5.0 { die(85, "--rolling is 0..5") }
+    if jit < 0.0 || jit > 1.0 { die(85, "--jitter is 0..1") }
     n := int(size_km * 1000.0 / cell + 0.5)
     m := n * n
     t0 := mono_ns()
     h := alloc(m * 4)
-    gen_base(h, n, cell, seed, arch, relief, 8)
+    gen_base(h, n, cell, seed, arch, relief, roll, 8)
     t_base := (mono_ns() - t0) / 1000000
     sea := 0.0
     w := World{format: "terroir-0", name: name, archetype: arch, seed: seed, n: n, cell_m: cell, size_m: float(n) * cell, sea: sea, h_min: 0.0, h_max: 0.0, river_km2: river, lake_count: 0}
     nt := make_net(h, w)
     t0 = mono_ns()
-    jitter(h, n, 0.18 * cell, seed)
-    erode_world(h, n, cell, sea, iters, 0.05, 0.2, 4, nt.recv, nt.order, nt.seen, nt.acc)
+    jitter(h, n, jit * cell, seed)
+    erode_world(h, n, cell, sea, iters, kdt, kdiff, passes, talus, tpasses, nt.recv, nt.order, nt.seen, nt.acc)
     t_erode := (mono_ns() - t0) / 1000000
     t0 = mono_ns()
     nt = analyze(h, w, nt, true, "")
@@ -319,7 +341,7 @@ func cmd_gen(a) {
     rj, nseg, len_km := river_json(h, n, nt.recv, nt.acc, cell, nt.isriver, nt.strahler, nt.indeg, counts)
     if write_file(out + "/vectors/rivers.json", "{\"format\":\"terroir-rivers-0\",\"units\":\"metres\",\"pts\":\"x,y,z,width\",\"rivers\":" + rj + "}") < 0 { die(91, "cannot write rivers.json") }
     sj := stats_json(h, w, nt)
-    wj := "{\"format\":\"terroir-0\",\"name\":" + json(name) + ",\"archetype\":" + json(arch) + ",\"seed\":" + str(seed) + ",\"n\":" + str(n) + ",\"cell_m\":" + str(cell) + ",\"size_m\":" + str(float(n) * cell) + ",\"sea\":" + str(sea) + ",\"h_min\":" + str(lo) + ",\"h_max\":" + str(hi) + ",\"river_km2\":" + str(river) + ",\"lake_count\":" + str(nt.nlakes) + ",\"relief\":" + str(relief) + ",\"iterations\":" + str(iters) + ",\"layers\":[\"height\",\"lakes\"],\"vectors\":[\"rivers\"],\"generator\":\"terroir " + version() + "\"}"
+    wj := "{\"format\":\"terroir-0\",\"name\":" + json(name) + ",\"archetype\":" + json(arch) + ",\"seed\":" + str(seed) + ",\"n\":" + str(n) + ",\"cell_m\":" + str(cell) + ",\"size_m\":" + str(float(n) * cell) + ",\"sea\":" + str(sea) + ",\"h_min\":" + str(lo) + ",\"h_max\":" + str(hi) + ",\"river_km2\":" + str(river) + ",\"lake_count\":" + str(nt.nlakes) + ",\"relief\":" + str(relief) + ",\"iterations\":" + str(iters) + ",\"erosion\":" + str(kdt) + ",\"diffusion\":" + str(kdiff) + ",\"passes\":" + str(passes) + ",\"rolling\":" + str(roll) + ",\"jitter\":" + str(jit) + ",\"talus\":" + str(talus) + ",\"thermal\":" + str(tpasses) + ",\"layers\":[\"height\",\"lakes\"],\"vectors\":[\"rivers\"],\"generator\":\"terroir " + version() + "\"}"
     if write_file(out + "/world.json", wj) < 0 { die(91, "cannot write world.json") }
     pv := ""
     if look {

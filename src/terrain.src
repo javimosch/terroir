@@ -11,10 +11,11 @@ func rolling(x, y, seed) (r) {
     r = 20.0 + 170.0 * fbm2(x, y, seed + 17, 5, 0.22) + 45.0 * fbm2(x, y, seed + 23, 4, 0.8)
 }
 
-func base_height(x, y, w, seed, arch, relief) (h) {
+// roll scales the rolling relief (1 = the default amount)
+func base_height(x, y, w, seed, arch, relief, roll) (h) {
     h = shape_height(x, y, w, seed, arch, relief)
     // not on the sea floor
-    if h > 0.0 - 1.0 { h = h + rolling(x, y, seed) * (1.0 - 0.0) }
+    if h > 0.0 - 1.0 { h = h + rolling(x, y, seed) * roll }
 }
 
 func shape_height(x, y, w, seed, arch, relief) (h) {
@@ -60,12 +61,12 @@ func min4(a, b, c, d) (r) {
     if d < r { r = d }
 }
 
-func fill_rows(h, n, y0, y1, cell_km, w, seed, arch, relief, done) {
+func fill_rows(h, n, y0, y1, cell_km, w, seed, arch, relief, roll, done) {
     y := y0
     for y < y1 {
         x := 0
         for x < n {
-            poke_f32(h, (y * n + x) * 4, base_height(float(x) * cell_km, float(y) * cell_km, w, seed, arch, relief))
+            poke_f32(h, (y * n + x) * 4, base_height(float(x) * cell_km, float(y) * cell_km, w, seed, arch, relief, roll))
             x = x + 1
         }
         y = y + 1
@@ -73,12 +74,12 @@ func fill_rows(h, n, y0, y1, cell_km, w, seed, arch, relief, done) {
     done <- 1
 }
 
-func gen_base(h, n, cell_m, seed, arch, relief, workers) {
+func gen_base(h, n, cell_m, seed, arch, relief, roll, workers) {
     done := make(chan int)
     w := float(n) * cell_m / 1000.0
     k := 0
     for k < workers {
-        go fill_rows(h, n, n * k / workers, n * (k + 1) / workers, cell_m / 1000.0, w, seed, arch, relief, done)
+        go fill_rows(h, n, n * k / workers, n * (k + 1) / workers, cell_m / 1000.0, w, seed, arch, relief, roll, done)
         k = k + 1
     }
     k = 0
@@ -229,15 +230,20 @@ func erode_step(h, n, recv, order, acc, cell_m, kdt, uplift_dt) {
 }
 
 // the whole landscape: iterations of flood + accumulate + erode + a little hillslope diffusion. h holds the result, recv/order/acc the final drainage.
-func erode_world(h, n, cell_m, sea, iters, kdt, kdiff, passes, recv, order, seen, acc) {
+func erode_world(h, n, cell_m, sea, iters, kdt, kdiff, passes, talus, tpasses, recv, order, seen, acc) {
     tmp := alloc(n * n * 4)
     it := 0
     for it < iters {
         flood(h, n, recv, order, seen, sea)
         accumulate(acc, n, recv, order)
         erode_step(h, n, recv, order, acc, cell_m, kdt, 0.0)
+        p := 0
+        for p < tpasses {
+            thermal(h, n, cell_m, talus, 0.4, tmp)
+            p = p + 1
+        }
         if kdiff > 0.0 {
-            p := 0
+            p = 0
             for p < passes {
                 diffuse(h, n, kdiff, tmp)
                 p = p + 1
@@ -284,5 +290,77 @@ func diffuse(h, n, k, tmp) {
             x = x + 1
         }
         y = y + 1
+    }
+}
+
+// the realism knobs per archetype. highlands is fitted to a real Alpine window by tools/fit (docs/REALISM.md); coast and steppe still have the
+// first guesses. Change a fitted number only with a new fit.
+func default_knob(arch, name) (v) {
+    v = 0.0
+    if arch == "highlands" {
+        if name == "erosion" { v = 0.0633004 }
+        if name == "diffusion" { v = 0.0880732 }
+        if name == "passes" { v = 4.0 }
+        if name == "rolling" { v = 1.94807 }
+        if name == "jitter" { v = 0.0378769 }
+        if name == "talus" { v = 0.951104 }
+        if name == "thermal" { v = 4.0 }
+        return
+    }
+    if name == "erosion" { v = 0.05 }
+    if name == "diffusion" { v = 0.2 }
+    if name == "passes" { v = 4.0 }
+    if name == "rolling" { v = 1.0 }
+    if name == "jitter" { v = 0.18 }
+    if name == "talus" { v = 0.8 }
+    if name == "thermal" { v = 0.0 }
+}
+
+// thermal erosion: material slides down wherever a slope is steeper than the talus gradient (rise over run, 0.7 = 35 degrees), conserved,
+// so steep faces stay steep up to the angle of repose and only the overhang goes. Interior cells only. tmp is scratch (n*n f32).
+func thermal(h, n, cell_m, talus, rate, tmp) {
+    m := n * n
+    i := 0
+    for i < m {
+        poke_f32(tmp, i * 4, 0.0)
+        i = i + 1
+    }
+    lim := talus * cell_m
+    limd := talus * cell_m * 1.41421356
+    y := 1
+    for y < n - 1 {
+        x := 1
+        for x < n - 1 {
+            c := y * n + x
+            v := peek_f32(h, c * 4)
+            k := 0
+            for k < 4 {
+                nb := c + 1
+                if k == 1 { nb = c + n }
+                if k == 2 { nb = c + n + 1 }
+                if k == 3 { nb = c + n - 1 }
+                nx := nb % n
+                ny := nb / n
+                if nx >= 1 && nx < n - 1 && ny >= 1 && ny < n - 1 {
+                    d := v - peek_f32(h, nb * 4)
+                    l := lim
+                    if k >= 2 { l = limd }
+                    amt := 0.0
+                    if d > l { amt = rate * (d - l) * 0.5 } else if 0.0 - d > l { amt = 0.0 - rate * (0.0 - d - l) * 0.5 }
+                    if amt != 0.0 {
+                        poke_f32(tmp, c * 4, peek_f32(tmp, c * 4) - amt)
+                        poke_f32(tmp, nb * 4, peek_f32(tmp, nb * 4) + amt)
+                    }
+                }
+                k = k + 1
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    i = 0
+    for i < m {
+        poke_f32(h, i * 4, peek_f32(h, i * 4) + peek_f32(tmp, i * 4))
+        i = i + 1
     }
 }

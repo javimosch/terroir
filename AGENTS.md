@@ -5,6 +5,7 @@ terroir: world generation for RTS games as simulation data. machin (MFL), one st
 ## Layout
 - `src/noise.src` deterministic value noise; `src/terrain.src` archetype base heights, priority-flood, accumulation, stream-power erosion, diffusion; `src/hydro.src` lakes, rivers, Strahler order, main stem;
   `src/stats.src` slope, hypsometry, Hack; `src/look.src` the 2D preview; `src/png.src`; `src/main.src` the CLI; `src/telemetry.src` and `src/update.src` (same modules as the other MDT tools, renamed).
+- `tools/fit.src` the fit loop (build with `tools/build.sh`; run `tools/bin/fit highlands tools/refs/alps.json --out ...`, about 30 minutes); `tools/refs/*.json` statistics of real SRTM windows (numbers only); `tools/fits/` the winning parameters and their validation.
 - `spike/` the performance and real-terrain compression measurements (`RESULTS.md`); `tests/cli.sh`, `tests/telemetry.py`.
 - `docs/REALISM.md` real-vs-generated numbers, `docs/FORMAT.md` the world folder.
 
@@ -17,6 +18,7 @@ terroir: world generation for RTS games as simulation data. machin (MFL), one st
 Always set `TERROIR_TELEMETRY=0` when testing.
 
 ## Gotchas
+- The realism knobs per archetype live in `default_knob` (terrain.src) and the highlands relief default in `cmd_gen`; they come from a fit, so change them with a new fit, not by hand. Do not delete the `thermal` function when editing the file tail (it once got swallowed by a bulk replace).
 - machin: no 3-part `for`, no closures, `} else if` on one line, `exec` returns three values, `:=` is function scoped (one name, one type per function), structs are passed by value (pointers from `alloc` are shared).
 - Lake detection needs the fresh (unquantised) heights; `look` and `stats` read the saved lake layer instead.
 - Steepest-descent flow on a smooth slope locks onto the 8 grid directions: cell-scale jitter, hillslope diffusion and kilometre-scale rolling relief are what keep rivers from running ruler-straight. Look at a preview after any change to terrain code.

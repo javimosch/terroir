@@ -1,0 +1,234 @@
+// fit: tune an archetype's realism knobs so the worlds terroir makes have the statistics of a real landscape.
+// usage: fit ARCH REF.json [--size KM] [--rounds N] [--pop N] [--jobs N] [--iterations N] [--seed N] [--terroir PATH] [--out best.json]
+// REF.json is a `terroir measure` result (tools/refs/*.json). The search is a random search that narrows round by round; the winner is then
+// checked on three seeds it never saw, so a lucky seed does not pass for a fit.
+
+type Target struct {
+    slope float
+    p95 float
+    hi float
+    dens float
+    hack float
+    span float
+    rb float
+}
+
+type Job struct {
+    idx int
+    cmd string
+    tg Target
+}
+
+type Res struct {
+    idx int
+    loss float
+    summary string
+    stats string
+}
+
+func sq(s) (r) { r = "'" + replace(s, "'", "'\\''") + "'" }
+
+func num(js, path) (v) {
+    s, e := json_get(js, path)
+    v = 0.0
+    if len(e) == 0 { v = parse_float(s) }
+}
+
+func absf(a) (r) {
+    r = a
+    if r < 0.0 { r = 0.0 - r }
+}
+
+// the distance between what a world measured and the target, in rough "how many tolerable errors" units
+func score(js, tg) (loss, summary) {
+    sl := num(js, ".data.stats.slope_deg.mean")
+    p9 := num(js, ".data.stats.slope_deg.p95")
+    hi := num(js, ".data.stats.hypsometric_integral")
+    de := num(js, ".data.stats.rivers.drainage_density_km_per_km2")
+    hk := (num(js, ".data.stats.hack[0].hack_h") + num(js, ".data.stats.hack[1].hack_h") + num(js, ".data.stats.hack[2].hack_h")) / 3.0
+    sp := num(js, ".data.stats.height_m[1]") - num(js, ".data.stats.height_m[0]")
+    rb := num(js, ".data.stats.rivers.bifurcation_ratio")
+    loss = 2.0 * absf(sl - tg.slope) / tg.slope + 1.0 * absf(p9 - tg.p95) / tg.p95 + 1.5 * absf(hi - tg.hi) / 0.08 + 1.0 * absf(de - tg.dens) / tg.dens + 1.0 * absf(hk - tg.hack) / 0.08 + 1.0 * absf(sp - tg.span) / tg.span
+    if tg.rb > 0.0 { loss = loss + 0.5 * absf(rb - tg.rb) / 1.5 }
+    if sl == 0.0 { loss = 1000000.0 }
+    summary = "slope " + str(sl) + "/" + str(p9) + " HI " + str(hi) + " dens " + str(de) + " hack " + str(float(int(hk * 100.0 + 0.5)) / 100.0) + " span " + str(int(sp)) + " Rb " + str(rb)
+}
+
+func worker(jobs, out) {
+    for j := range jobs {
+        c, o, e := exec(j.cmd)
+        loss := 1000000.0
+        summary := "failed: " + trim(e)
+        if c == 0 {
+            loss, summary = score(o, j.tg)
+        }
+        out <- Res{idx: j.idx, loss: loss, summary: summary, stats: o}
+    }
+}
+
+// run a batch of commands, 'jobs' at a time; results come back in order
+func run_batch(cmds, tg, jobs) (res) {
+    n := len(cmds)
+    res = make([]Res, n)
+    jc := make(chan Job)
+    oc := make(chan Res)
+    w := 0
+    for w < jobs {
+        go worker(jc, oc)
+        w = w + 1
+    }
+    i := 0
+    for i < n {
+        jc <- Job{idx: i, cmd: cmds[i], tg: tg}
+        i = i + 1
+    }
+    close(jc)
+    got := 0
+    for got < n {
+        r := <-oc
+        res[r.idx] = r
+        got = got + 1
+    }
+}
+
+func rnd(s) (s2, u) {
+    s2 = (s * 1103515245 + 12345) % 2147483648
+    u = (float(s2) + 0.5) / 2147483649.0
+}
+
+func gauss(s) (s2, z) {
+    s1, u1 := rnd(s)
+    s2, u2 := rnd(s1)
+    z = sqrt(0.0 - 2.0 * log(u1)) * cos(6.283185307179586 * u2)
+}
+
+func clip(v, lo, hi) (r) {
+    r = v
+    if r < lo { r = lo }
+    if r > hi { r = hi }
+}
+
+func names() (n) { n = []string{"relief", "erosion", "diffusion", "passes", "rolling", "jitter", "talus", "thermal"} }
+
+func flags(p) (s) {
+    s = " --relief " + str(p[0]) + " --erosion " + str(p[1]) + " --diffusion " + str(p[2]) + " --passes " + str(int(p[3] + 0.5)) + " --rolling " + str(p[4]) + " --jitter " + str(p[5]) + " --talus " + str(p[6]) + " --thermal " + str(int(p[7] + 0.5))
+}
+
+func pjson(p) (s) {
+    nm := names()
+    s = "{"
+    i := 0
+    for i < len(p) {
+        if i > 0 { s = s + "," }
+        v := p[i]
+        if i == 3 || i == 7 { v = float(int(v + 0.5)) }
+        s = s + "\"" + nm[i] + "\":" + str(v)
+        i = i + 1
+    }
+    s = s + "}"
+}
+
+func main() {
+    a := args()
+    if len(a) < 3 {
+        eprintln("usage: fit ARCH REF.json [--size KM] [--rounds N] [--pop N] [--jobs N] [--iterations N] [--seed N] [--terroir PATH] [--out best.json]")
+        exit(2)
+    }
+    arch := a[1]
+    ref := read_file(a[2])
+    if len(ref) == 0 {
+        eprintln("cannot read " + a[2])
+        exit(2)
+    }
+    size := "50"
+    rounds := 8
+    pop := 16
+    jobs := 8
+    iters := 80
+    seed := 7
+    bin := "./terroir"
+    outf := ""
+    i := 3
+    for i + 1 < len(a) {
+        if a[i] == "--size" { size = a[i + 1] } else if a[i] == "--rounds" { rounds = parse_int(a[i + 1]) } else if a[i] == "--pop" { pop = parse_int(a[i + 1]) } else if a[i] == "--jobs" { jobs = parse_int(a[i + 1]) } else if a[i] == "--iterations" { iters = parse_int(a[i + 1]) } else if a[i] == "--seed" { seed = parse_int(a[i + 1]) } else if a[i] == "--terroir" { bin = a[i + 1] } else if a[i] == "--out" { outf = a[i + 1] }
+        i = i + 2
+    }
+    tg := Target{slope: num(ref, ".stats.slope_deg.mean"), p95: num(ref, ".stats.slope_deg.p95"), hi: num(ref, ".stats.hypsometric_integral"), dens: num(ref, ".stats.rivers.drainage_density_km_per_km2"),
+        hack: (num(ref, ".stats.hack[0].hack_h") + num(ref, ".stats.hack[1].hack_h") + num(ref, ".stats.hack[2].hack_h")) / 3.0, span: num(ref, ".stats.height_m[1]") - num(ref, ".stats.height_m[0]"), rb: num(ref, ".stats.rivers.bifurcation_ratio")}
+    if tg.rb > 8.0 { tg.rb = 0.0 }
+    if tg.slope == 0.0 {
+        eprintln("the reference has no slope statistics: " + a[2])
+        exit(2)
+    }
+    println("target: slope " + str(tg.slope) + "/" + str(tg.p95) + " HI " + str(tg.hi) + " density " + str(tg.dens) + " hack " + str(tg.hack) + " span " + str(int(tg.span)) + " Rb " + str(tg.rb))
+    lo := []float{500.0, 0.005, 0.02, 1.0, 0.1, 0.02, 0.3, 0.0}
+    hi := []float{5500.0, 0.5, 0.25, 8.0, 3.0, 0.6, 2.0, 8.0}
+    best := []float{2600.0, 0.03, 0.1, 2.0, 1.5, 0.2, 0.8, 2.0}
+    if arch == "steppe" { best[0] = 450.0 }
+    if arch == "coast" { best[0] = 1200.0 }
+    base := "TERROIR_TELEMETRY=0 " + sq(bin) + " gen --archetype " + arch + " --size " + size + " --iterations " + str(iters)
+    tmp := "/tmp/terroir-fit-" + str(now())
+    state := 12345
+    bs := 1000000000.0
+    bsum := ""
+    rd := 0
+    for rd < rounds {
+        spread := 0.9
+        if rd >= 2 { spread = 0.5 * pow(0.7, float(rd - 2)) }
+        if spread < 0.06 { spread = 0.06 }
+        cands := [][]float{}
+        cmds := []string{}
+        c := 0
+        for c < pop {
+            cv := make([]float, len(best))
+            k := 0
+            for k < len(best) {
+                cv[k] = best[k]
+                st1, u := rnd(state)
+                state = st1
+                if (rd > 0 || c > 0) && u < 0.5 {
+                    st2, z := gauss(state)
+                    state = st2
+                    cv[k] = clip(best[k] * exp(spread * z), lo[k], hi[k])
+                }
+                k = k + 1
+            }
+            cands = append(cands, cv)
+            cmds = append(cmds, base + " --seed " + str(seed) + flags(cv) + " --out " + sq(tmp + "-" + str(c)) + " ; rm -rf " + sq(tmp + "-" + str(c)))
+            c = c + 1
+        }
+        res := run_batch(cmds, tg, jobs)
+        c = 0
+        for c < pop {
+            if res[c].loss < bs {
+                bs = res[c].loss
+                best = cands[c]
+                bsum = res[c].summary
+            }
+            c = c + 1
+        }
+        println("round " + str(rd) + " spread " + str(float(int(spread * 100.0)) / 100.0) + " best loss " + str(float(int(bs * 1000.0)) / 1000.0) + " | " + bsum)
+        println("  params " + pjson(best))
+        rd = rd + 1
+    }
+    // the winner on seeds it never saw
+    vcmds := []string{}
+    vs := []int{101, 202, 303}
+    for _, d := range vs {
+        vcmds = append(vcmds, base + " --seed " + str(seed + d) + flags(best) + " --out " + sq(tmp + "-v" + str(d)) + " ; rm -rf " + sq(tmp + "-v" + str(d)))
+    }
+    vres := run_batch(vcmds, tg, jobs)
+    vl := 0.0
+    vj := ""
+    for k, r := range vres {
+        vl = vl + r.loss
+        println("validation seed " + str(seed + vs[k]) + ": loss " + str(float(int(r.loss * 1000.0)) / 1000.0) + " | " + r.summary)
+        if k > 0 { vj = vj + "," }
+        vj = vj + "{\"seed\":" + str(seed + vs[k]) + ",\"loss\":" + str(r.loss) + "}"
+    }
+    vl = vl / 3.0
+    println("fit loss " + str(float(int(bs * 1000.0)) / 1000.0) + ", mean loss on unseen seeds " + str(float(int(vl * 1000.0)) / 1000.0))
+    js := "{\"archetype\":" + json(arch) + ",\"reference\":" + json(a[2]) + ",\"size_km\":" + size + ",\"iterations\":" + str(iters) + ",\"loss\":" + str(bs) + ",\"unseen_seed_mean_loss\":" + str(vl) + ",\"params\":" + pjson(best) + ",\"validation\":[" + vj + "]}"
+    println(js)
+    if len(outf) > 0 { write_file(outf, js) }
+}
