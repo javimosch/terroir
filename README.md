@@ -2,7 +2,7 @@
 
 Worlds for RTS games, from the simulation's point of view. A seeded 50 x 50 km landscape as data (heights in metres, river network, lakes, climate, land cover and tree cover, settlements, roads and bridges), with no pictures, so any engine decides how to draw it. One small native binary, written in machin. Same seed, same bytes.
 
-**Early (0.5, local).** Terrain, rivers, lakes, climate, land cover, tree cover, settlements, roads and bridges. Plus per-cell nav flags and a candidates file (chokepoints, airfields, resources, start sites) that a game can choose from. Plus building lots (a street grid and lots with a programme and floors per settlement). `terroir export` writes generic files any engine can read (tiled 16-bit PNG heightmaps with shared edges, PNG masks, GeoJSON). Not yet: organic city layouts, more fitted archetypes. Not released. See [docs/REALISM.md](docs/REALISM.md) for how it compares with real landscapes, and where it does not.
+**Early (0.7, local).** Terrain, rivers, lakes, climate, land cover, tree cover, settlements, roads and bridges. Plus per-cell nav flags and a candidates file (chokepoints, airfields, resources, start sites) that a game can choose from. Plus building lots (a street grid and lots with a programme and floors per settlement). `terroir pack` and `unpack` make one lossless file per world (3.5 MB for 50 km); `terroir export` writes generic files any engine can read (tiled 16-bit PNG heightmaps with shared edges, PNG masks, GeoJSON). Not yet: organic city layouts, more fitted archetypes. Not released. See [docs/REALISM.md](docs/REALISM.md) for how it compares with real landscapes, and where it does not.
 
 ![Highlands, 50 km](docs/highlands-50km.jpg)
 
@@ -15,6 +15,7 @@ Worlds for RTS games, from the simulation's point of view. A seeded 50 x 50 km l
 ./terroir look w --layer landcover                      # or temp, precip, trees
 ./terroir gen --settlements dense --out w2                    # sparse | normal | dense
 ./terroir stats w                                       # slope, hypsometry, drainage density, Hack's law
+./terroir pack w --out w.terroir                        # one lossless file, 3.5 MB for 50 km; unpack restores it
 ./terroir export w --out w_files                        # tiled PNG16 heightmaps, PNG masks, GeoJSON
 ./terroir guide                                         # JSON, for agents
 ```
@@ -33,7 +34,7 @@ The `highlands` archetype is fitted to a real Alpine window by `tools/fit`: mean
 
 ## Measured (2026-12-17, `spike/RESULTS.md`)
 Whole-world terrain at 8 m is 39M cells: noise 2.3 s on 8 workers, global drainage 7.6 s. Real SRTM terrain compresses to about 1.0-1.4 MiB per 50 km at 32 m (0.5 m precision):
-the plan is to store 16 m or 32 m terrain and synthesise 8 m detail. Version 0 stores plain zlib u16 (4.6 MB at 32 m): see [docs/FORMAT.md](docs/FORMAT.md).
+the plan is to store 16 m or 32 m terrain and synthesise 8 m detail. The terrain is stored at 0.25 m steps, and `terroir pack` turns a whole world into one lossless file: **3.5 MB** for a default 50 km world, terrain 1.5 MB of it (an interpolating pyramid with Rice codes). See [docs/FORMAT.md](docs/FORMAT.md).
 
 ## Limits
 Terrain, rivers and lakes only. Only `highlands` is fitted to a real landscape; `coast` and `steppe` are first guesses. The straight-line drainage artefacts of square-grid flow routing are reduced, not gone.

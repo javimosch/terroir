@@ -1,0 +1,371 @@
+// pack: a whole world in one lossless file. Heights are coded as an interpolating pyramid (every other sample is a coarser level; the rest are predicted
+// from their decoded neighbours) with adaptive Rice codes, which is far smaller than zlib on the raster; JSON is zlib-compressed; layers are already compressed.
+// `unpack` restores the folder byte for byte. Integer arithmetic only.
+
+// ---------- bit streams: MSB first. st is an 8-byte cell holding the bit position ----------
+func bw_bits(buf, st, v, nb) {
+    pos := peek_i64(st, 0)
+    i := nb - 1
+    for i >= 0 {
+        bit := (v >> i) & 1
+        byte_i := pos / 8
+        off := 7 - pos % 8
+        cur := peek_u8(buf, byte_i)
+        if bit == 1 { poke_u8(buf, byte_i, cur | (1 << off)) }
+        pos = pos + 1
+        i = i - 1
+    }
+    poke_i64(st, 0, pos)
+}
+
+func br_bit(buf, st) (b) {
+    pos := peek_i64(st, 0)
+    b = (peek_u8(buf, pos / 8) >> (7 - pos % 8)) & 1
+    poke_i64(st, 0, pos + 1)
+}
+
+func br_bits(buf, st, nb) (v) {
+    v = 0
+    i := 0
+    for i < nb {
+        v = v * 2 + br_bit(buf, st)
+        i = i + 1
+    }
+}
+
+func zig(r) (u) {
+    u = r * 2
+    if r < 0 { u = 0 - r * 2 - 1 }
+}
+
+func unzig(u) (r) {
+    r = u / 2
+    if u % 2 == 1 { r = 0 - (u + 1) / 2 }
+}
+
+// the Rice parameter from the running mean (fixed point, x16)
+func rice_k(m16) (k) {
+    k = 0
+    t := m16 / 16
+    for t >= 2 {
+        t = t / 2
+        k = k + 1
+    }
+}
+
+// one value with an adaptive state. ms is an array of running means; idx selects one
+func enc_u(buf, st, ms, idx, u) {
+    k := rice_k(ms[idx])
+    q := u >> k
+    if q >= 24 {
+        bw_bits(buf, st, 16777215, 24)
+        bw_bits(buf, st, u, 17)
+    } else {
+        i := 0
+        for i < q {
+            bw_bits(buf, st, 1, 1)
+            i = i + 1
+        }
+        bw_bits(buf, st, 0, 1)
+        if k > 0 { bw_bits(buf, st, u & ((1 << k) - 1), k) }
+    }
+    ms[idx] = ms[idx] + (u * 16 - ms[idx]) / 16
+}
+
+func dec_u(buf, st, ms, idx) (u) {
+    k := rice_k(ms[idx])
+    q := 0
+    for q < 24 && br_bit(buf, st) == 1 { q = q + 1 }
+    if q >= 24 {
+        u = br_bits(buf, st, 17)
+    } else {
+        u = q << k
+        if k > 0 { u = u + br_bits(buf, st, k) }
+    }
+    ms[idx] = ms[idx] + (u * 16 - ms[idx]) / 16
+}
+
+func level_sizes(n) (sz) {
+    sz = []int{n}
+    cur := n
+    for cur > 64 {
+        cur = (cur + 1) / 2
+        sz = append(sz, cur)
+    }
+}
+
+// the prediction for a cell of class 1 (even row, odd column), 2 (odd row, even column) or 3 (odd, odd), from decoded neighbours of the same level
+func predict(lv, s, y, x, cls) (p) {
+    if cls == 1 {
+        l := peek_u16(lv, (y * s + x - 1) * 2)
+        r := l
+        if x + 1 < s { r = peek_u16(lv, (y * s + x + 1) * 2) }
+        p = (l + r) / 2
+    } else if cls == 2 {
+        u := peek_u16(lv, ((y - 1) * s + x) * 2)
+        d := u
+        if y + 1 < s { d = peek_u16(lv, ((y + 1) * s + x) * 2) }
+        p = (u + d) / 2
+    } else {
+        au := peek_u16(lv, ((y - 1) * s + x) * 2)
+        ad := au
+        if y + 1 < s { ad = peek_u16(lv, ((y + 1) * s + x) * 2) }
+        bl := peek_u16(lv, (y * s + x - 1) * 2)
+        br := bl
+        if x + 1 < s { br = peek_u16(lv, (y * s + x + 1) * 2) }
+        p = (au + ad + bl + br) / 4
+    }
+}
+
+// the pyramid-coded heights of an n x n u16 raster; returns the bytes. Layout: u32 n, then the bit stream.
+func height_encode(src, n) (out) {
+    sz := level_sizes(n)
+    nl := len(sz)
+    lvs := []int{src}
+    l := 1
+    for l < nl {
+        s0 := sz[l - 1]
+        s1 := sz[l]
+        p := alloc(s1 * s1 * 2)
+        y := 0
+        for y < s1 {
+            x := 0
+            for x < s1 {
+                poke_u16(p, (y * s1 + x) * 2, peek_u16(lvs[l - 1], ((y * 2) * s0 + x * 2) * 2))
+                x = x + 1
+            }
+            y = y + 1
+        }
+        lvs = append(lvs, p)
+        l = l + 1
+    }
+    buf := alloc(n * n * 3 + 1024)
+    st := alloc(8)
+    poke_i64(st, 0, 0)
+    ms := make([]int, nl * 4)
+    i := 0
+    for i < nl * 4 {
+        ms[i] = 16 * 8
+        i = i + 1
+    }
+    // the coarsest level: each value predicted from the one before it in raster order
+    sb := sz[nl - 1]
+    base := lvs[nl - 1]
+    i = 0
+    for i < sb * sb {
+        pred := 0
+        if i > 0 { pred = peek_u16(base, (i - 1) * 2) }
+        enc_u(buf, st, ms, (nl - 1) * 4, zig(peek_u16(base, i * 2) - pred))
+        i = i + 1
+    }
+    l = nl - 2
+    for l >= 0 {
+        s := sz[l]
+        lv := lvs[l]
+        cls := 1
+        for cls <= 3 {
+            y := 0
+            for y < s {
+                x := 0
+                for x < s {
+                    c := 0
+                    if y % 2 == 0 && x % 2 == 1 { c = 1 } else if y % 2 == 1 && x % 2 == 0 { c = 2 } else if y % 2 == 1 && x % 2 == 1 { c = 3 }
+                    if c == cls {
+                        enc_u(buf, st, ms, l * 4 + cls, zig(peek_u16(lv, (y * s + x) * 2) - predict(lv, s, y, x, cls)))
+                    }
+                    x = x + 1
+                }
+                y = y + 1
+            }
+            cls = cls + 1
+        }
+        l = l - 1
+    }
+    nbits := peek_i64(st, 0)
+    nbytes := (nbits + 7) / 8
+    head := alloc(4)
+    poke_u32(head, 0, n)
+    out = bytes_concat(ptr_bytes(head, 4), ptr_bytes(buf, nbytes))
+    free(head)
+    free(buf)
+    free(st)
+    for k, p := range lvs { if k > 0 { free(p) } }
+}
+
+// the inverse: bytes -> n and a raw u16 raster (n*n*2 bytes at the returned pointer)
+func height_decode(data) (n, raster) {
+    n = byte_at(data, 0) + byte_at(data, 1) * 256 + byte_at(data, 2) * 65536 + byte_at(data, 3) * 16777216
+    sz := level_sizes(n)
+    nl := len(sz)
+    nb := len(data) - 4
+    buf := alloc(nb + 8)
+    poke_bytes(buf, 0, bytes_sub(data, 4, len(data)))
+    st := alloc(8)
+    poke_i64(st, 0, 0)
+    ms := make([]int, nl * 4)
+    i := 0
+    for i < nl * 4 {
+        ms[i] = 16 * 8
+        i = i + 1
+    }
+    lvs := make([]int, nl)
+    k := 0
+    for k < nl {
+        lvs[k] = alloc(sz[k] * sz[k] * 2)
+        k = k + 1
+    }
+    sb := sz[nl - 1]
+    base := lvs[nl - 1]
+    i = 0
+    for i < sb * sb {
+        pred := 0
+        if i > 0 { pred = peek_u16(base, (i - 1) * 2) }
+        poke_u16(base, i * 2, pred + unzig(dec_u(buf, st, ms, (nl - 1) * 4)))
+        i = i + 1
+    }
+    l := nl - 2
+    for l >= 0 {
+        s := sz[l]
+        s1 := sz[l + 1]
+        lv := lvs[l]
+        // the even-even cells are the coarser level
+        y := 0
+        for y < s1 {
+            x := 0
+            for x < s1 {
+                poke_u16(lv, ((y * 2) * s + x * 2) * 2, peek_u16(lvs[l + 1], (y * s1 + x) * 2))
+                x = x + 1
+            }
+            y = y + 1
+        }
+        cls := 1
+        for cls <= 3 {
+            y = 0
+            for y < s {
+                x := 0
+                for x < s {
+                    c := 0
+                    if y % 2 == 0 && x % 2 == 1 { c = 1 } else if y % 2 == 1 && x % 2 == 0 { c = 2 } else if y % 2 == 1 && x % 2 == 1 { c = 3 }
+                    if c == cls {
+                        poke_u16(lv, (y * s + x) * 2, predict(lv, s, y, x, cls) + unzig(dec_u(buf, st, ms, l * 4 + cls)))
+                    }
+                    x = x + 1
+                }
+                y = y + 1
+            }
+            cls = cls + 1
+        }
+        l = l - 1
+    }
+    raster = lvs[0]
+    k = 1
+    for k < nl {
+        free(lvs[k])
+        k = k + 1
+    }
+    free(buf)
+    free(st)
+}
+
+// ---------- the container ----------
+func u32le(v) (b) {
+    p := alloc(4)
+    poke_u32(p, 0, v)
+    b = ptr_bytes(p, 4)
+    free(p)
+}
+
+func rd32(b, off) (v) { v = byte_at(b, off) + byte_at(b, off + 1) * 256 + byte_at(b, off + 2) * 65536 + byte_at(b, off + 3) * 16777216 }
+
+func pack_entry(name, method, orig, stored) (e) {
+    nb := bytes(name)
+    e = bytes_concat(bytes_concat(u32le(len(nb)), nb), bytes_concat(u32le(method), bytes_concat(u32le(orig), bytes_concat(u32le(len(stored)), stored))))
+}
+
+func ends(s, suf) (ok) { ok = len(s) >= len(suf) && substr(s, len(s) - len(suf), len(s)) == suf }
+
+func cmd_pack(a) {
+    if len(a) < 3 { die(80, "usage: terroir pack DIR --out FILE") }
+    dir := a[2]
+    out := ""
+    i := 3
+    for i < len(a) {
+        if i + 1 >= len(a) { die(80, a[i] + " needs a value") }
+        if a[i] == "--out" { out = a[i + 1] } else { die(80, "unexpected argument " + a[i]) }
+        i = i + 2
+    }
+    if len(out) == 0 { die(80, "--out FILE is required") }
+    w, h := load_world(dir)
+    names := []string{"world.json", "candidates.json"}
+    for _, f := range sort(list_dir(dir + "/layers")) { names = append(names, "layers/" + f) }
+    for _, f := range sort(list_dir(dir + "/vectors")) { names = append(names, "vectors/" + f) }
+    body := bytes("")
+    count := 0
+    orig_total := 0
+    for _, nm := range names {
+        data := read_file_bytes(dir + "/" + nm)
+        if len(data) == 0 { continue }
+        orig_total = orig_total + len(data)
+        if nm == "layers/height.u16.z" {
+            raw := zlib_decompress(data)
+            p := alloc(len(raw) + 8)
+            poke_bytes(p, 0, raw)
+            body = bytes_concat(body, pack_entry(nm, 2, len(data), height_encode(p, w.n)))
+            free(p)
+        } else if ends(nm, ".json") {
+            body = bytes_concat(body, pack_entry(nm, 1, len(data), zlib_compress(data, 9)))
+        } else {
+            body = bytes_concat(body, pack_entry(nm, 0, len(data), data))
+        }
+        count = count + 1
+    }
+    file := bytes_concat(bytes("TRPK"), bytes_concat(u32le(1), bytes_concat(u32le(count), body)))
+    if write_file_bytes(out, file) < 0 { die(91, "cannot write " + out) }
+    println("{\"ok\":true,\"data\":{\"file\":" + json(out) + ",\"bytes\":" + str(len(file)) + ",\"files\":" + str(count) + ",\"original_bytes\":" + str(orig_total) + ",\"ratio\":" + fnum(float(len(file)) / float(orig_total)) + "}}")
+    tel_report(0)
+}
+
+func cmd_unpack(a) {
+    if len(a) < 3 { die(80, "usage: terroir unpack FILE --out DIR") }
+    file := a[2]
+    out := ""
+    i := 3
+    for i < len(a) {
+        if i + 1 >= len(a) { die(80, a[i] + " needs a value") }
+        if a[i] == "--out" { out = a[i + 1] } else { die(80, "unexpected argument " + a[i]) }
+        i = i + 2
+    }
+    if len(out) == 0 { die(80, "--out DIR is required") }
+    b := read_file_bytes(file)
+    if len(b) < 12 { die(92, "cannot read " + file) }
+    if bytes_str(bytes_sub(b, 0, 4)) != "TRPK" { die(85, file + " is not a terroir pack") }
+    if rd32(b, 4) != 1 { die(85, "unsupported pack version " + str(rd32(b, 4))) }
+    count := rd32(b, 8)
+    at := 12
+    mkdir_all(out + "/layers")
+    mkdir_all(out + "/vectors")
+    k := 0
+    for k < count {
+        nl := rd32(b, at)
+        name := bytes_str(bytes_sub(b, at + 4, at + 4 + nl))
+        at = at + 4 + nl
+        method := rd32(b, at)
+        orig := rd32(b, at + 4)
+        sl := rd32(b, at + 8)
+        data := bytes_sub(b, at + 12, at + 12 + sl)
+        at = at + 12 + sl
+        res := data
+        if method == 1 {
+            res = zlib_decompress(data)
+        } else if method == 2 {
+            n, raster := height_decode(data)
+            res = zlib_compress(ptr_bytes(raster, n * n * 2), 6)
+            free(raster)
+        }
+        if len(res) != orig { die(110, "pack entry " + name + " has the wrong size after decoding") }
+        if write_file_bytes(out + "/" + name, res) < 0 { die(91, "cannot write " + out + "/" + name) }
+        k = k + 1
+    }
+    println("{\"ok\":true,\"data\":{\"world\":" + json(out) + ",\"files\":" + str(count) + "}}")
+    tel_report(0)
+}

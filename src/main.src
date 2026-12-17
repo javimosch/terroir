@@ -42,7 +42,7 @@ func die(code, msg) {
     exit(code)
 }
 
-func version() (s) { s = "0.6.0" }
+func version() (s) { s = "0.7.0" }
 
 func guide_lines() (t) {
     t = []string{}
@@ -51,6 +51,7 @@ func guide_lines() (t) {
     t = append(t, "terroir look DIR [--layer height|landcover|temp|precip|trees] [--out FILE.png]   a top-down preview")
     t = append(t, "terroir stats DIR                    slope, hypsometry, drainage and Hack's law, to compare with real landscapes")
     t = append(t, "terroir export DIR --out OUT [--tile CELLS]   generic files for any engine: tiled 16-bit PNG heightmaps (shared edges), PNG masks, GeoJSON")
+    t = append(t, "terroir pack DIR --out FILE | unpack FILE --out DIR   one lossless file per world (heights as an interpolating pyramid with Rice codes)")
     t = append(t, "terroir archetypes | guide [--human] | help-json | version")
     t = append(t, "terroir telemetry [--off|--on] | update [--check] | install [--prefix DIR] | uninstall")
     t = append(t, "climates (--climate): temperate, boreal, mediterranean, continental, arid, tropical; --wind W|E|N|S is where the prevailing wind comes from")
@@ -92,7 +93,7 @@ func guide(human) {
 func help_json() {
     j := "{\"ok\":true,\"tool\":\"terroir\",\"version\":" + json(version()) + ",\"output\":\"json\",\"commands\":{"
     j = j + "\"gen\":{\"args\":[],\"flags\":[\"--archetype A\",\"--seed N\",\"--size KM\",\"--cell M\",\"--relief M\",\"--iterations N\",\"--river-km2 X\",\"--erosion K\",\"--diffusion K\",\"--passes N\",\"--rolling X\",\"--jitter X\",\"--talus G\",\"--thermal N\",\"--massif R\",\"--shape P\",\"--climate PRESET\",\"--wind W|E|N|S\",\"--settlements D\",\"--name NAME\",\"--out DIR\",\"--look\"],\"auth\":false},"
-    j = j + "\"look\":{\"args\":[\"DIR\"],\"flags\":[\"--layer L\",\"--out FILE.png\"],\"auth\":false},\"stats\":{\"args\":[\"DIR\"],\"auth\":false},\"export\":{\"args\":[\"DIR\"],\"flags\":[\"--out OUT\",\"--tile CELLS\"],\"auth\":false},\"archetypes\":{\"args\":[],\"auth\":false},"
+    j = j + "\"look\":{\"args\":[\"DIR\"],\"flags\":[\"--layer L\",\"--out FILE.png\"],\"auth\":false},\"stats\":{\"args\":[\"DIR\"],\"auth\":false},\"pack\":{\"args\":[\"DIR\"],\"flags\":[\"--out FILE\"],\"auth\":false},\"unpack\":{\"args\":[\"FILE\"],\"flags\":[\"--out DIR\"],\"auth\":false},\"export\":{\"args\":[\"DIR\"],\"flags\":[\"--out OUT\",\"--tile CELLS\"],\"auth\":false},\"archetypes\":{\"args\":[],\"auth\":false},"
     j = j + "\"guide\":{\"args\":[],\"flags\":[\"--human\"],\"auth\":false},\"help-json\":{\"args\":[],\"auth\":false},\"version\":{\"args\":[],\"auth\":false},"
     j = j + "\"telemetry\":{\"args\":[],\"flags\":[\"--off\",\"--on\"],\"auth\":false},\"update\":{\"args\":[],\"flags\":[\"--check\",\"--force\"],\"auth\":false},"
     j = j + "\"install\":{\"args\":[],\"flags\":[\"--prefix DIR\"],\"auth\":false},\"uninstall\":{\"args\":[],\"flags\":[\"--prefix DIR\"],\"auth\":false}},"
@@ -362,12 +363,17 @@ func cmd_gen(a) {
         if hv > hi { hi = hv }
         j = j + 1
     }
+    // heights are stored in steps of 0.25 m (finer than any use needs, and 2 bits a cell cheaper than 16-bit over the whole range); the stored range
+    // h_min .. h_max is the top of the quantised range, so metres = h_min + v / 65535 * (h_max - h_min) still holds exactly
+    hq := 0.25
+    if (hi - lo) / 65535.0 > hq { hq = (hi - lo) / 65535.0 }
+    hs := lo + 65535.0 * hq
     w.h_min = lo
-    w.h_max = hi
+    w.h_max = hs
     w.lake_count = nt.nlakes
     mkdir_all(out + "/layers")
     mkdir_all(out + "/vectors")
-    if save_height(out + "/layers/height.u16.z", h, n, lo, hi) == 0 { die(91, "cannot write " + out + "/layers/height.u16.z") }
+    if save_height(out + "/layers/height.u16.z", h, n, lo, hs) == 0 { die(91, "cannot write " + out + "/layers/height.u16.z") }
     if write_file_bytes(out + "/layers/lakes.u8.z", zlib_compress(ptr_bytes(nt.lake, m), 6)) < 0 { die(91, "cannot write the lake layer") }
     t0c := mono_ns()
     tarr := alloc(m * 4)
@@ -434,7 +440,7 @@ func cmd_gen(a) {
     rj, nseg, len_km := river_json(h, n, nt.recv, nt.acc, cell, nt.isriver, nt.strahler, nt.indeg, counts)
     if write_file(out + "/vectors/rivers.json", "{\"format\":\"terroir-rivers-0\",\"units\":\"metres\",\"pts\":\"x,y,z,width\",\"rivers\":" + rj + "}") < 0 { die(91, "cannot write rivers.json") }
     sj := stats_json(h, w, nt)
-    wj := "{\"format\":\"terroir-0\",\"name\":" + json(name) + ",\"archetype\":" + json(arch) + ",\"seed\":" + str(seed) + ",\"n\":" + str(n) + ",\"cell_m\":" + str(cell) + ",\"size_m\":" + str(float(n) * cell) + ",\"sea\":" + str(sea) + ",\"h_min\":" + str(lo) + ",\"h_max\":" + str(hi) + ",\"river_km2\":" + str(river) + ",\"lake_count\":" + str(nt.nlakes) + ",\"relief\":" + str(relief) + ",\"iterations\":" + str(iters) + ",\"erosion\":" + str(kdt) + ",\"diffusion\":" + str(kdiff) + ",\"passes\":" + str(passes) + ",\"rolling\":" + str(roll) + ",\"jitter\":" + str(jit) + ",\"massif\":" + str(mr) + ",\"shape\":" + str(mpow) + ",\"talus\":" + str(talus) + ",\"thermal\":" + str(tpasses) + ",\"settlements\":" + nstat + ",\"lots\":" + lstats + ",\"nav\":" + navs + ",\"candidates\":" + csum + ",\"climate\":{\"preset\":" + json(climate) + ",\"t0\":" + str(cl.t0) + ",\"p0\":" + str(cl.p0) + ",\"lapse\":" + str(cl.lapse) + ",\"wind_from\":" + json(windc) + "},\"climate_cell_m\":" + str(cell * 4.0) + ",\"climate_n\":" + str(n4) + ",\"tree_cell_m\":" + str(cell * 2.0) + ",\"tree_n\":" + str(n2) + ",\"climate_stats\":" + cs + ",\"lots_stats\":" + lstats + ",\"nav_stats\":" + navs + ",\"candidates_summary\":" + csum + ",\"settlement_density\":" + json(density) + ",\"settlement_stats\":" + nstat + ",\"layers\":[\"height\",\"lakes\",\"climate_temp\",\"climate_precip\",\"landcover\",\"tree_conifer\",\"tree_broadleaf\",\"roads\",\"nav\"],\"vectors\":[\"rivers\",\"settlements\",\"roads\",\"bridges\",\"lots\"],\"generator\":\"terroir " + version() + "\"}"
+    wj := "{\"format\":\"terroir-0\",\"name\":" + json(name) + ",\"archetype\":" + json(arch) + ",\"seed\":" + str(seed) + ",\"n\":" + str(n) + ",\"cell_m\":" + str(cell) + ",\"size_m\":" + str(float(n) * cell) + ",\"sea\":" + str(sea) + ",\"h_min\":" + str(lo) + ",\"h_max\":" + str(hs) + ",\"h_step\":" + str(hq) + ",\"height_max\":" + str(hi) + ",\"river_km2\":" + str(river) + ",\"lake_count\":" + str(nt.nlakes) + ",\"relief\":" + str(relief) + ",\"iterations\":" + str(iters) + ",\"erosion\":" + str(kdt) + ",\"diffusion\":" + str(kdiff) + ",\"passes\":" + str(passes) + ",\"rolling\":" + str(roll) + ",\"jitter\":" + str(jit) + ",\"massif\":" + str(mr) + ",\"shape\":" + str(mpow) + ",\"talus\":" + str(talus) + ",\"thermal\":" + str(tpasses) + ",\"settlements\":" + nstat + ",\"lots\":" + lstats + ",\"nav\":" + navs + ",\"candidates\":" + csum + ",\"climate\":{\"preset\":" + json(climate) + ",\"t0\":" + str(cl.t0) + ",\"p0\":" + str(cl.p0) + ",\"lapse\":" + str(cl.lapse) + ",\"wind_from\":" + json(windc) + "},\"climate_cell_m\":" + str(cell * 4.0) + ",\"climate_n\":" + str(n4) + ",\"tree_cell_m\":" + str(cell * 2.0) + ",\"tree_n\":" + str(n2) + ",\"climate_stats\":" + cs + ",\"lots_stats\":" + lstats + ",\"nav_stats\":" + navs + ",\"candidates_summary\":" + csum + ",\"settlement_density\":" + json(density) + ",\"settlement_stats\":" + nstat + ",\"layers\":[\"height\",\"lakes\",\"climate_temp\",\"climate_precip\",\"landcover\",\"tree_conifer\",\"tree_broadleaf\",\"roads\",\"nav\"],\"vectors\":[\"rivers\",\"settlements\",\"roads\",\"bridges\",\"lots\"],\"generator\":\"terroir " + version() + "\"}"
     if write_file(out + "/world.json", wj) < 0 { die(91, "cannot write world.json") }
     pv := ""
     if look {
@@ -551,5 +557,7 @@ func main() {
     if a[1] == "stats" { cmd_stats(a) return }
     if a[1] == "measure" { cmd_measure(a) return }
     if a[1] == "export" { cmd_export(a) return }
+    if a[1] == "pack" { cmd_pack(a) return }
+    if a[1] == "unpack" { cmd_unpack(a) return }
     die(80, "unknown command " + a[1])
 }

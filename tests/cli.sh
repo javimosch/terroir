@@ -14,7 +14,7 @@ import struct;b=open(\"w_highlands/preview.png\",\"rb\").read();assert b[:8]==by
 ok "rivers.json parses and has widths" 'python3 -c "
 import json;d=json.load(open(\"w_highlands/vectors/rivers.json\"));r=d[\"rivers\"];assert len(r)>0 and all(len(p)==4 for x in r for p in x[\"pts\"]) and all(1<=x[\"order\"]<=9 for x in r)"'
 ok "heights stay in the declared range" 'python3 -c "
-import json,zlib,struct;w=json.load(open(\"w_highlands/world.json\"));b=zlib.decompress(open(\"w_highlands/layers/height.u16.z\",\"rb\").read());n=w[\"n\"];assert len(b)==n*n*2;v=struct.unpack(\"<%dH\"%(n*n),b);assert min(v)==0 and max(v)==65535,(min(v),max(v));assert w[\"h_max\"]>w[\"h_min\"]+50"'
+import json,zlib,struct;w=json.load(open(\"w_highlands/world.json\"));b=zlib.decompress(open(\"w_highlands/layers/height.u16.z\",\"rb\").read());n=w[\"n\"];assert len(b)==n*n*2;v=struct.unpack(\"<%dH\"%(n*n),b);assert min(v)==0 and max(v)<=65535 and abs((w[\"h_max\"]-w[\"h_min\"])/65535-w[\"h_step\"])<1e-6 and w[\"h_step\"]>=0.25-1e-9,(min(v),max(v));assert w[\"height_max\"]>w[\"h_min\"]+50 and w[\"h_max\"]>=w[\"height_max\"]"'
 "$B" gen --archetype highlands --size 6 --iterations 12 --out w_again >/dev/null
 ok "deterministic (same seed, same bytes)" 'cmp -s w_highlands/layers/height.u16.z w_again/layers/height.u16.z && cmp -s w_highlands/vectors/rivers.json w_again/vectors/rivers.json && cmp -s w_highlands/layers/lakes.u8.z w_again/layers/lakes.u8.z'
 "$B" gen --archetype highlands --size 6 --iterations 12 --seed 8 --out w_seed >/dev/null
@@ -129,6 +129,14 @@ for f in (\"rivers\",\"roads\",\"settlements\",\"bridges\"):
 s=json.load(open(\"w_dense/vectors/settlements.json\"))[\"settlements\"];g=json.load(open(\"x_dense/geojson/settlements.geojson\"))[\"features\"]
 assert len(s)==len(g) and abs(g[0][\"geometry\"][\"coordinates\"][1]-(size-s[0][\"y\"]))<0.2"'
 ok "export refuses a bad tile size and a missing world" '[ $(code export w_dense --out y --tile 8) = 85 ] && [ $(code export nothing --out y) = 92 ] && [ $(code export w_dense) = 80 ]'
+# pack and unpack
+"$B" pack w_dense --out p_dense.trk >o_pack
+"$B" unpack p_dense.trk --out u_dense >o_unpack
+ok "pack then unpack restores every file byte for byte" 'grep -q "\"ok\":true" o_pack && grep -q "\"ok\":true" o_unpack && for f in $(cd w_dense && find . -type f ! -name preview.png | sort); do cmp -s w_dense/$f u_dense/$f || exit 1; done'
+ok "a pack is much smaller than the folder" 'python3 -c "
+import json,os;d=json.load(open(\"o_pack\"))[\"data\"];assert d[\"ratio\"]<0.75 and os.path.getsize(\"p_dense.trk\")==d[\"bytes\"],d"'
+ok "a pack of the same world is the same bytes" '"$B" pack w_dense --out p2_dense.trk >/dev/null && cmp -s p_dense.trk p2_dense.trk'
+ok "unpack refuses a non-pack and a missing file" 'printf "nope nope nope nope" > junk.trk; [ $(code unpack junk.trk --out z) = 85 ] && [ $(code unpack missing.trk --out z) = 92 ]'
 ok "dense has more settlements than sparse" 'python3 -c "
 import json
 def n(f):

@@ -61,3 +61,8 @@ Extrapolation of the pyramid size to finer cells (MiB, 50 km, 0.5 m precision; r
 - Storing 8 m terrain costs about 13-16 MiB on alpine terrain (3-10 on hills), most of the budget, and real fine detail may be rougher. Keep the decision: **store 16 m (3-5 MiB on rugged terrain) or 32 m (about 1-1.5 MiB) and synthesise detail to 8 m**.
 - Use the interpolating pyramid (it matches a streamed tile pyramid), a 2nd-order predictor for the residuals, and xz or zstd as the outer codec.
 - 0.5 m vertical precision is finer than SRTM's own error; 1 m would save about 1 bit per cell if gameplay allows it.
+
+## What it became (2026-12-17, terroir 0.7.0)
+The plan above (store 16 or 32 m terrain, a pyramid with a 2nd-order predictor) was built as `terroir pack` and measured on the generated 50 km world at 32 m, heights in 0.25 m steps:
+the terrain takes 1.52 MB (the spike estimated 1.4 MiB for real 32 m terrain at 0.5 m precision), and the whole world, with every other layer and vector, is 3.5 MB lossless against a 15 MB budget.
+It stores the 32 m terrain and does not synthesise 8 m detail: that stays a consumer's decision (or a later feature).

@@ -6,7 +6,7 @@ the compact format (see SPIKE below) comes next.
 ```
 world.json                 manifest: format "terroir-0", name, archetype, seed, n (cells per side), cell_m, size_m, sea, h_min, h_max, river_km2, lake_count, every knob used,
                            climate {preset, t0, p0, lapse, wind_from}, climate_cell_m, climate_n, tree_cell_m, tree_n, climate_stats, layers, vectors
-layers/height.u16.z        zlib(n*n little-endian u16), row 0 north, x east; metres = h_min + v / 65535 * (h_max - h_min)
+layers/height.u16.z        zlib(n*n little-endian u16), row 0 north, x east; metres = h_min + v / 65535 * (h_max - h_min). Values are multiples of h_step (0.25 m, or more for a very tall world): h_max is the top of the quantised range, `height_max` is the real highest cell
 layers/lakes.u8.z          zlib(n*n u8), 1 where the cell is in a lake
 layers/climate_temp.u8.z   zlib((n/4)^2 u8), mean annual temperature at 4 cells (128 m): C = v / 3 - 40
 layers/climate_precip.u8.z zlib((n/4)^2 u8), mean annual rainfall at 128 m: mm = v * 16
@@ -45,6 +45,13 @@ the compact tile pyramid (interpolating pyramid with a 2nd-order predictor, 16 m
 - **Nav flags** (`nav`, bit field): 1 foot, 2 wheels, 4 tracks, 8 buildable, 16 forest cover, 32 ford. A ford cell also has foot. Flags come from slope and land cover only, not from roads or buildings.
 - **Rivers:** polylines from a head or a confluence to the next confluence or the outlet; `order` is the Strahler order; the fourth value of a point is the river width in metres there; the z of a point is the river surface height.
 - **Determinism:** the same seed, options and version give the same bytes. A different version may give a different world (the fitted defaults change): record the version (`world.json` has `generator`).
+
+## The pack file (`terroir pack DIR --out FILE`, `terroir unpack FILE --out DIR`)
+One file for a whole world, lossless: unpacking gives back every file byte for byte (the preview image is not included: `terroir look` makes it again).
+Heights are coded as an **interpolating pyramid**: every other sample forms a coarser level, down to 64 cells; at each finer level a sample is predicted from its already-decoded neighbours (the mean of the two neighbours, or of four for the centre cells)
+and only the residual is stored, with adaptive Rice codes (integer arithmetic only). JSON files are zlib-compressed; layers are already compressed and stored as they are.
+A default 50 km world (terrain, rivers, lakes, climate, land cover, tree cover, nav flags, settlements, roads, bridges, about 35,000 building lots, candidates) is **3.5 MB** as a pack (7.7 MB as a folder), of which the terrain is 1.5 MB.
+Layout: `TRPK`, u32 version (1), u32 entry count, then per entry: u32 name length, the name, u32 method (0 stored, 1 zlib, 2 height pyramid), u32 original size, u32 stored size, the data; all integers little-endian.
 
 ## Generic export (`terroir export DIR --out OUT [--tile CELLS]`)
 For tools that do not want to learn `terroir-0`. Nothing in it is specific to an engine or a game.

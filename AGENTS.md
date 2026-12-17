@@ -4,7 +4,7 @@ terroir: world generation for RTS games as simulation data. machin (MFL), one st
 
 ## Layout
 - `src/noise.src` deterministic value noise; `src/terrain.src` archetype base heights, priority-flood, accumulation, stream-power erosion, diffusion; `src/hydro.src` lakes, rivers, Strahler order, main stem;
-  `src/stats.src` slope, hypsometry, Hack; `src/look.src` the 2D preview; `src/png.src`; `src/main.src` the CLI; `src/telemetry.src` and `src/update.src` (same modules as the other MDT tools, renamed).
+  `src/stats.src` slope, hypsometry, Hack; `src/look.src` the 2D preview; `src/lots.src` building lots; `src/rts.src` nav flags and candidates; `src/settle.src` settlements and roads; `src/exp.src` the generic export; `src/pack.src` the lossless pack (pyramid height codec); `src/png.src`; `src/main.src` the CLI; `src/telemetry.src` and `src/update.src` (same modules as the other MDT tools, renamed).
 - `tools/fit.src` the fit loop (build with `tools/build.sh`; run `tools/bin/fit highlands tools/refs/alps.json --out ...`, about 30 minutes); `tools/refs/*.json` statistics of real SRTM windows (numbers only); `tools/fits/` the winning parameters and their validation.
 - `spike/` the performance and real-terrain compression measurements (`RESULTS.md`); `tests/cli.sh`, `tests/telemetry.py`.
 - `docs/REALISM.md` real-vs-generated numbers, `docs/FORMAT.md` the world folder.
