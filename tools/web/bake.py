@@ -2,6 +2,9 @@
 """Bakes a terroir world into the small files the web demo (docs/demo/index.html) loads:
    height.u16.gz  heights at 2 cells a sample (64 m), little-endian u16 over h_min..h_max, gzip
    color.jpg      the hillshaded land-cover preview (`terroir look --layer landcover`) at full resolution
+   roads.json     road polylines in whole metres: {"c":[class 0 highway..3 local],"p":[[x,y,x,y,...]]}
+   lots.bin.gz    10 bytes a lot: x u16 m, y u16 m, width u8 (0.5 m), depth u8 (0.5 m), rotation u8 (2 degrees), floors u8, programme u8, pad u8
+   streets.bin.gz 5 u16 a street segment: x0 y0 x1 y1 (m), 1 if an avenue
    demo.json      size, ranges and the names to label (settlements, peaks, lakes, regions)
 usage: bake.py WORLD_DIR OUT_DIR [TERROIR_BINARY]"""
 import gzip, json, os, subprocess, sys, tempfile, zlib
@@ -27,6 +30,23 @@ with tempfile.TemporaryDirectory() as t:
     p = f"{t}/lc.png"
     subprocess.run([tb, "look", world, "--layer", "landcover", "--out", p], check=True, env=env, stdout=subprocess.DEVNULL)
     Image.open(p).convert("RGB").save(f"{out}/color.jpg", quality=80, optimize=True, progressive=True)
+# roads, lots and streets
+cls = {"highway": 0, "main": 1, "secondary": 2, "local": 3}
+roads = json.load(open(f"{world}/vectors/roads.json"))["roads"]
+json.dump({"c": [cls[r["class"]] for r in roads], "p": [[int(round(v)) for pt in r["pts"] for v in pt[:2]] for r in roads]}, open(f"{out}/roads.json", "w"), separators=(",", ":"))
+L = json.load(open(f"{world}/vectors/lots.json"))["settlements"]
+rec, seg = [], []
+for e in L:
+    for x, y, wd, dp, rot, fl, pg in e["lots"]:
+        rec.append((round(x / 10), round(y / 10), min(255, round(wd / 5)), min(255, round(dp / 5)), (round(rot / 2)) % 181, min(255, fl), pg, 0))
+    for a, b, c, d in e["streets"]:
+        seg.append((round(a / 10), round(b / 10), round(c / 10), round(d / 10), 0))
+    for a, b, c, d in e.get("avenues", []):
+        seg.append((round(a / 10), round(b / 10), round(c / 10), round(d / 10), 1))
+la = np.array(rec, dtype=[("x", "<u2"), ("y", "<u2"), ("w", "u1"), ("d", "u1"), ("r", "u1"), ("f", "u1"), ("p", "u1"), ("z", "u1")])
+with gzip.GzipFile(f"{out}/lots.bin.gz", "wb", 9, mtime=0) as f: f.write(la.tobytes())
+sa = np.array(seg, dtype="<u2")
+with gzip.GzipFile(f"{out}/streets.bin.gz", "wb", 9, mtime=0) as f: f.write(sa.tobytes())
 st = json.load(open(f"{world}/vectors/settlements.json"))["settlements"]
 nm = json.load(open(f"{world}/vectors/names.json"))
 demo = {
@@ -38,5 +58,5 @@ demo = {
     "regions": [[r["name"], round(r["x"]), round(r["y"])] for r in nm["regions"]],
 }
 json.dump(demo, open(f"{out}/demo.json", "w"), separators=(",", ":"))
-for f in ("height.u16.gz", "color.jpg", "demo.json"):
+for f in ("height.u16.gz", "color.jpg", "demo.json", "roads.json", "lots.bin.gz", "streets.bin.gz"):
     print(f, os.path.getsize(f"{out}/{f}"))

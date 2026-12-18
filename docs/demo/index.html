@@ -27,7 +27,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;background:li
 <div id="bar"><b>terroir</b><span>fly-over of a generated 50 km world</span><span class="sp"></span><button id="bTour">Auto tour</button><button id="bNames">Names</button><a href="../">About terroir</a><a href="https://github.com/javimosch/terroir">GitHub</a></div>
 <div id="hud"></div>
 <div id="help"><span class="k"><b>Click</b> to look around with the mouse, <b>W A S D</b> move, <b>Q / E</b> down / up, <b>Shift</b> faster (x8), <b>Ctrl</b> x40, wheel: speed, <b>O</b> overview, <b>Esc</b> releases the mouse.<br></span>
-Baked from a real <code>terroir gen</code> world (seed 7, highlands) at 64 m. Terrain, rivers, roads and names only: no trees or buildings here.</div>
+Baked from a real <code>terroir gen</code> world (seed 7, highlands) at 64 m. Terrain, rivers, roads, streets, houses and names; no trees.</div>
 <div class="pad l"><button id="pF">&#9650;</button><button id="pB">&#9660;</button></div>
 <div class="pad r"><button id="pU">+</button><button id="pD">&minus;</button></div>
 <div id="load"><div>Loading the world...</div><div id="lp" style="font-size:14px;opacity:.8"></div></div>
@@ -50,6 +50,26 @@ void main(){ vec2 c = clamp(uChunk + aPos.xy * uStep, 0.0, uN - 1.0);
 const FS = `#version 300 es
 precision highp float; in vec2 vUV; in float vDist; uniform sampler2D uC; uniform vec3 uFog; uniform float uFogD; out vec4 o;
 void main(){ vec3 c = texture(uC, vUV).rgb; float f = 1.0 - exp(-vDist * uFogD); o = vec4(mix(c, uFog, clamp(f, 0.0, 0.85)), 1.0); }`;
+
+const RVS = `#version 300 es
+in vec3 aC; in vec2 aP; in float aHW; in float aK; in float aR; in vec3 aCol; uniform mat4 uVP; uniform vec3 uCam;
+out vec3 vCol; out float vDist;
+void main(){ float d = length(aC - uCam); float w = max(aHW, d * aK);
+  vec3 p = aC + vec3(aP.x, 0.0, aP.y) * w; p.y += 1.0 + d * 0.0005; vDist = d; vCol = aCol;
+  gl_Position = d > aR ? vec4(2.0, 2.0, 2.0, 1.0) : uVP * vec4(p, 1.0); }`;
+const BVS = `#version 300 es
+in vec3 aP; in vec3 aN; in vec3 iPos; in vec3 iSize; in vec2 iRP; uniform mat4 uVP; uniform vec3 uCam; uniform vec3 uPal[10]; uniform float uRange;
+out vec3 vCol; out float vDist;
+void main(){ float c = cos(iRP.x), s = sin(iRP.x); vec3 l = aP * iSize;
+  vec3 p = iPos + vec3(c * l.x - s * l.z, l.y, s * l.x + c * l.z);
+  vec3 n = vec3(c * aN.x - s * aN.z, aN.y, s * aN.x + c * aN.z);
+  float d = length(iPos - uCam); vDist = d;
+  float sh = 0.52 + 0.5 * max(dot(n, normalize(vec3(-0.45, 0.78, -0.45))), 0.0);
+  vCol = uPal[int(iRP.y)] * sh;
+  gl_Position = d > uRange ? vec4(2.0, 2.0, 2.0, 1.0) : uVP * vec4(p, 1.0); }`;
+const SFS = `#version 300 es
+precision highp float; in vec3 vCol; in float vDist; uniform vec3 uFog; uniform float uFogD; out vec4 o;
+void main(){ float f = 1.0 - exp(-vDist * uFogD); o = vec4(mix(vCol, uFog, clamp(f, 0.0, 0.85)), 1.0); }`;
 function prog(vs, fs) {
   const p = gl.createProgram();
   for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
@@ -96,6 +116,50 @@ function template(s) {            // a chunk of CH cells at s cells a vertex, wi
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
   const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
   return { vao, count: idx.length, step: s };
+}
+
+
+// ---- roads and streets: ribbons draped on the terrain; houses: instanced boxes ----
+let rProg, bProg, rib = null, boxes = null;
+const PAL = new Float32Array([205, 170, 120, 176, 118, 108, 232, 190, 60, 90, 112, 176, 120, 120, 132, 150, 150, 140, 190, 162, 100, 160, 130, 80, 245, 245, 245, 60, 172, 110].map(v => v / 255));
+function ribbons(list) {       // list of {pts:[x,z,...], hw, k, r, col:[r,g,b]}
+  const v = [], idx = [];
+  for (const L of list) {
+    const P = [];
+    for (let i = 0; i + 3 < L.pts.length; i += 2) {
+      const x0 = L.pts[i], z0 = L.pts[i + 1], x1 = L.pts[i + 2], z1 = L.pts[i + 3], len = Math.hypot(x1 - x0, z1 - z0), n = Math.max(1, Math.ceil(len / L.seg));
+      for (let k = 0; k < n; k++) P.push([x0 + (x1 - x0) * k / n, z0 + (z1 - z0) * k / n]);
+      if (i + 4 >= L.pts.length) P.push([x1, z1]);
+    }
+    if (P.length < 2) continue;
+    const base = v.length / 11;
+    for (let i = 0; i < P.length; i++) {
+      const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)];
+      let tx = b[0] - a[0], tz = b[1] - a[1]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+      const y = ground(P[i][0], P[i][1]);
+      for (const sd of [-1, 1]) v.push(P[i][0], y, P[i][1], -tz * sd, tx * sd, L.hw, L.k, L.r, L.col[0], L.col[1], L.col[2]);
+    }
+    for (let i = 0; i + 1 < P.length; i++) { const a = base + i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  }
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
+  const sz = [3, 2, 1, 1, 1, 3]; let off = 0;
+  sz.forEach((n, i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 44, off * 4); off += n; });
+  const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(idx), gl.STATIC_DRAW);
+  return { vao, count: idx.length };
+}
+function cube() {
+  const faces = [[[0, 0, 1], [[-.5, 0, .5], [.5, 0, .5], [.5, 1, .5], [-.5, 1, .5]]], [[0, 0, -1], [[.5, 0, -.5], [-.5, 0, -.5], [-.5, 1, -.5], [.5, 1, -.5]]], [[1, 0, 0], [[.5, 0, .5], [.5, 0, -.5], [.5, 1, -.5], [.5, 1, .5]]], [[-1, 0, 0], [[-.5, 0, -.5], [-.5, 0, .5], [-.5, 1, .5], [-.5, 1, -.5]]], [[0, 1, 0], [[-.5, 1, .5], [.5, 1, .5], [.5, 1, -.5], [-.5, 1, -.5]]]];
+  const d = []; for (const [n, q] of faces) for (const i of [0, 1, 2, 0, 2, 3]) d.push(...q[i], ...n); return new Float32Array(d);
+}
+function houses(buf) {              // 10 bytes a lot, see tools/web/bake.py
+  const dv = new DataView(buf), n = Math.floor(buf.byteLength / 10), inst = new Float32Array(n * 8);
+  for (let i = 0; i < n; i++) {
+    const o = i * 10, x = dv.getUint16(o, true), z = dv.getUint16(o + 2, true), w = dv.getUint8(o + 4) * 0.5 * 0.8, d = dv.getUint8(o + 5) * 0.5 * 0.8;
+    const r = dv.getUint8(o + 6) * 2 * Math.PI / 180, h = Math.max(1, dv.getUint8(o + 7)) * 3 + 1.5, pr = Math.min(9, dv.getUint8(o + 8));
+    inst.set([x, ground(x, z), z, w, h, d, r, pr], i * 8);
+  }
+  return inst;
 }
 
 async function gunzip(buf) {
@@ -201,6 +265,18 @@ function frame(now) {
     gl.uniform2f(loc.uChunk, cx * CH, cy * CH); gl.uniform1f(loc.uStep, STEPS[s]); gl.uniform1f(loc.uDrop, 30 + 22 * STEPS[s]);
     gl.bindVertexArray(L.vao); gl.drawElements(gl.TRIANGLES, L.count, gl.UNSIGNED_SHORT, 0); drawn++;
   }
+  if (rib) {
+    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-2, -2);
+    gl.useProgram(rProg); gl.uniformMatrix4fv(gl.getUniformLocation(rProg, "uVP"), false, vp); gl.uniform3f(gl.getUniformLocation(rProg, "uCam"), px, py, pz);
+    gl.uniform3f(gl.getUniformLocation(rProg, "uFog"), 0.7, 0.8, 0.88); gl.uniform1f(gl.getUniformLocation(rProg, "uFogD"), 1 / 45000);
+    gl.bindVertexArray(rib.vao); gl.drawElements(gl.TRIANGLES, rib.count, gl.UNSIGNED_INT, 0);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.useProgram(bProg); gl.uniformMatrix4fv(gl.getUniformLocation(bProg, "uVP"), false, vp); gl.uniform3f(gl.getUniformLocation(bProg, "uCam"), px, py, pz);
+    gl.uniform3f(gl.getUniformLocation(bProg, "uFog"), 0.7, 0.8, 0.88); gl.uniform1f(gl.getUniformLocation(bProg, "uFogD"), 1 / 45000); gl.uniform1f(gl.getUniformLocation(bProg, "uRange"), 3000);
+    gl.uniform3fv(gl.getUniformLocation(bProg, "uPal"), PAL);
+    gl.bindVertexArray(boxes.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, boxes.n);
+    gl.useProgram(program);
+  }
   labels(vp, [px, py, pz], fw);
   const sec = String.fromCharCode(65 + Math.min(4, Math.max(0, Math.floor(px / 10000)))) + (Math.min(4, Math.max(0, Math.floor(pz / 10000))) + 1);
   $("hud").textContent = `${Math.round(fps)} fps   ${Math.round(py - gh)} m up   sector ${sec}   speed ${Math.round(speed * SCALE())} m/s   ${mode === "tour" ? "auto tour (click to take control)" : ""}`;
@@ -217,7 +293,11 @@ async function main() {
     for (let i = 0; i < u.length; i++) H[i] = D.h_min + u[i] / 65535 * (D.h_max - D.h_min);
     $("lp").textContent = "colours...";
     const img = new Image(); img.src = "color.jpg"; await img.decode();
-    program = prog(VS, FS);
+    program = prog(VS, FS); rProg = prog(RVS, SFS); bProg = prog(BVS, SFS);
+    $("lp").textContent = "roads and houses...";
+    const rd = await (await fetch("roads.json")).json();
+    const sg = new Uint16Array(await gunzip(await (await fetch("streets.bin.gz")).arrayBuffer()));
+    const lotbuf = await gunzip(await (await fetch("lots.bin.gz")).arrayBuffer());
     for (const n of ["uVP", "uChunk", "uStep", "uDrop", "uN", "uCell", "uCam", "uH", "uC", "uFog", "uFogD"]) loc[n] = gl.getUniformLocation(program, n);
     lods = STEPS.map(template);
     hTex = gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, hTex);
@@ -229,6 +309,21 @@ async function main() {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.useProgram(program); gl.uniform1i(loc.uH, 0); gl.uniform1i(loc.uC, 1); gl.uniform1f(loc.uN, N); gl.uniform1f(loc.uCell, CELL);
     gl.uniform3f(loc.uFog, 0.7, 0.8, 0.88); gl.uniform1f(loc.uFogD, 1 / 45000);
+    // road ribbons by class, then streets and avenues
+    const RC = [{ hw: 7, k: 0.0017, r: 1e9, col: [0.89, 0.55, 0.22] }, { hw: 5, k: 0.0013, r: 70000, col: [0.84, 0.72, 0.42] }, { hw: 4, k: 0.001, r: 30000, col: [0.76, 0.66, 0.5] }, { hw: 3, k: 0.0008, r: 12000, col: [0.69, 0.6, 0.48] }];
+    const list = rd.p.map((p, i) => Object.assign({ pts: p, seg: 40 }, RC[rd.c[i]]));
+    for (let i = 0; i < sg.length; i += 5) list.push({ pts: [sg[i], sg[i + 1], sg[i + 2], sg[i + 3]], seg: 40, hw: sg[i + 4] ? 6 : 2.4, k: 0.0006, r: 3200, col: sg[i + 4] ? [0.32, 0.32, 0.35] : [0.42, 0.41, 0.4] });
+    rib = ribbons(list);
+    // houses: one box mesh, one instance per lot
+    const inst = houses(lotbuf), nb = inst.length / 8;
+    const bvao = gl.createVertexArray(); gl.bindVertexArray(bvao);
+    const cb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, cb); gl.bufferData(gl.ARRAY_BUFFER, cube(), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+    const ibuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, ibuf); gl.bufferData(gl.ARRAY_BUFFER, inst, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 32, 0); gl.vertexAttribDivisor(2, 1);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, gl.FLOAT, false, 32, 12); gl.vertexAttribDivisor(3, 1);
+    gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 2, gl.FLOAT, false, 32, 24); gl.vertexAttribDivisor(4, 1);
+    boxes = { vao: bvao, n: nb };
     gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
     px = SIZE / 2; pz = SIZE * 0.9; py = ground(px, pz) + 900;
     const q = new URLSearchParams(location.search);
