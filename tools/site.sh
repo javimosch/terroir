@@ -34,4 +34,5 @@ jq -n --slurpfile s /tmp/terroir_site_stats.json --slurpfile p /tmp/terroir_site
            lots_k: ((($w[0].lots_stats.lots/500|round)*500)|tostring), houses_k: ((($w[0].lots_stats.by_programme.house/500|round)*500)|tostring),
            pack_rows: ($e[:9] | map("<tr><td><code>"+.name+"</code></td><td>"+kb(.original)+"</td><td>"+kb(.stored)+"</td></tr>") | join("")) } }' > /tmp/terroir_site_ctx.json
 tools/bin/site docs/index.template.html docs/index.html /tmp/terroir_site_ctx.json
+python3 tools/web/bake.py $W docs/demo $T >/dev/null
 echo "docs/index.html written"

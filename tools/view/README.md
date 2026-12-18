@@ -18,3 +18,6 @@ Measured on this machine (an integrated GPU, 1280 x 720, 2026-12-18): a 30 s tou
 Not measured: other GPUs, a window larger than 1280 x 720.
 
 What it is not: a renderer. There is no water shading, no trees, no sky beyond a gradient, no fog, and the light is baked, so a ridge does not shade as you turn. Linux and X11 only; it links the system OpenGL, so it is not part of the release binary and is built from source.
+
+## In the browser
+`docs/demo/index.html` is a WebGL 2 port of the same idea for the project site: `tools/web/bake.py WORLD OUT` bakes a world into 1.8 MB (heights at 64 m, the land-cover preview as the colours, and the names), and the page flies over it with the same controls. It shows terrain, rivers, roads and names only (no lots, no trees).

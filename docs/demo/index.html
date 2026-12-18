@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>terroir fly-over: a 50 km world, in your browser</title>
+<meta name="description" content="Fly over a whole 50 x 50 km world made by terroir, in the browser: WebGL, no install, 1.8 MB.">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<style>
+:root{--green:#12503c;--coral:#ff5d3b;--paper:#f4f3ec}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#9fb9d3;overflow:hidden;font:15px/1.4 system-ui,"Segoe UI",sans-serif;color:#fff;touch-action:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;background:linear-gradient(#5f8cc4,#c4d4e0)}
+.lab{position:fixed;left:0;top:0;white-space:nowrap;pointer-events:none;text-shadow:0 0 3px #000,0 1px 2px #000;will-change:transform;display:none;font-weight:600}
+#bar{position:fixed;left:0;right:0;top:0;display:flex;gap:12px;align-items:center;padding:8px 12px;background:rgba(18,80,60,.82);backdrop-filter:blur(4px)}
+#bar b{font-size:18px;letter-spacing:-.01em}#bar a{color:#fff}#bar .sp{flex:1}
+#bar button,#bar a,.pad button{white-space:nowrap}
+#bar button,.pad button{font:inherit;color:#fff;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.45);border-radius:8px;padding:5px 11px;cursor:pointer}
+#bar button:hover{background:rgba(255,255,255,.3)}
+#hud{position:fixed;left:12px;top:52px;font-size:13px;text-shadow:0 1px 3px #000;pointer-events:none}
+#help{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:rgba(0,0,0,.55);padding:10px 16px;border-radius:12px;text-align:center;max-width:94vw;pointer-events:none}
+#help b{color:#ffd9a8}
+#load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:var(--green);font-size:20px;flex-direction:column;gap:8px;transition:opacity .5s}
+#err{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:var(--green);padding:30px;text-align:center;font-size:18px}
+.pad{position:fixed;bottom:18px;display:none;gap:8px}.pad.l{left:14px}.pad.r{right:14px}
+.pad button{width:56px;height:56px;font-size:22px}
+@media(pointer:coarse){.pad{display:flex}#help .k{display:none}}
+@media(max-width:720px){#bar>span:not(.sp){display:none}#bar{gap:6px;padding:6px 8px}#bar b{font-size:16px}#bar a{font-size:13px}#hud{top:58px;font-size:12px;max-width:70vw}#help{font-size:12px;padding:6px 10px;bottom:84px}#help .k{display:none}}
+</style></head><body>
+<canvas id="gl"></canvas>
+<div id="bar"><b>terroir</b><span>fly-over of a generated 50 km world</span><span class="sp"></span><button id="bTour">Auto tour</button><button id="bNames">Names</button><a href="../">About terroir</a><a href="https://github.com/javimosch/terroir">GitHub</a></div>
+<div id="hud"></div>
+<div id="help"><span class="k"><b>Click</b> to look around with the mouse, <b>W A S D</b> move, <b>Q / E</b> down / up, <b>Shift</b> faster (x8), <b>Ctrl</b> x40, wheel: speed, <b>O</b> overview, <b>Esc</b> releases the mouse.<br></span>
+Baked from a real <code>terroir gen</code> world (seed 7, highlands) at 64 m. Terrain, rivers, roads and names only: no trees or buildings here.</div>
+<div class="pad l"><button id="pF">&#9650;</button><button id="pB">&#9660;</button></div>
+<div class="pad r"><button id="pU">+</button><button id="pD">&minus;</button></div>
+<div id="load"><div>Loading the world...</div><div id="lp" style="font-size:14px;opacity:.8"></div></div>
+<div id="err"></div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const fail = m => { $("err").style.display = "flex"; $("err").textContent = m; $("load").style.display = "none"; };
+const cv = $("gl");
+const gl = cv.getContext("webgl2", { antialias: true, alpha: false });
+if (!gl) fail("This demo needs WebGL 2. Try a recent Chrome, Firefox, Edge or Safari.");
+
+const VS = `#version 300 es
+in vec3 aPos; uniform mat4 uVP; uniform vec2 uChunk; uniform float uStep, uDrop, uN, uCell; uniform vec3 uCam;
+uniform highp sampler2D uH; out vec2 vUV; out float vDist;
+void main(){ vec2 c = clamp(uChunk + aPos.xy * uStep, 0.0, uN - 1.0);
+  float h = texelFetch(uH, ivec2(c), 0).r;
+  vec3 p = vec3((c.x + 0.5) * uCell, h - aPos.z * uDrop, (c.y + 0.5) * uCell);
+  vUV = (c + 0.5) / uN; vDist = length(p - uCam); gl_Position = uVP * vec4(p, 1.0); }`;
+const FS = `#version 300 es
+precision highp float; in vec2 vUV; in float vDist; uniform sampler2D uC; uniform vec3 uFog; uniform float uFogD; out vec4 o;
+void main(){ vec3 c = texture(uC, vUV).rgb; float f = 1.0 - exp(-vDist * uFogD); o = vec4(mix(c, uFog, clamp(f, 0.0, 0.85)), 1.0); }`;
+function prog(vs, fs) {
+  const p = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+    gl.attachShader(p, sh);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  return p;
+}
+
+// ---- matrices (column-major) ----
+function persp(fovy, asp, n, f) { const t = 1 / Math.tan(fovy / 2); return [t / asp, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0]; }
+function look(e, fw) {
+  let z = [-fw[0], -fw[1], -fw[2]];
+  // x = up x z with up = (0,1,0)
+  let x = [z[2], 0, -z[0]];
+  const xl = Math.hypot(...x) || 1; x = x.map(v => v / xl);
+  const y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
+  const d = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -d(x, e), -d(y, e), -d(z, e), 1];
+}
+function mul(a, b) { const r = new Array(16).fill(0); for (let c = 0; c < 4; c++) for (let rr = 0; rr < 4; rr++) for (let k = 0; k < 4; k++) r[c * 4 + rr] += a[k * 4 + rr] * b[c * 4 + k]; return r; }
+
+let D, H, N, CELL, SIZE, SEA;
+let program, loc = {}, lods = [], hTex, cTex;
+const CH = 64;                      // cells per chunk (64 m cells: 4 km)
+const STEPS = [1, 2, 4, 8, 16];
+
+function template(s) {            // a chunk of CH cells at s cells a vertex, with a skirt round the edge
+  const nv = CH / s + 1, pos = [], idx = [];
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nv; i++) pos.push(i, j, 0);
+  for (let j = 0; j < nv - 1; j++) for (let i = 0; i < nv - 1; i++) { const a = j * nv + i, b = a + 1, c = a + nv, d = c + 1; idx.push(a, c, b, b, c, d); }
+  const edge = [];
+  for (let k = 0; k < nv; k++) edge.push([k, 0], [k, nv - 1], [0, k], [nv - 1, k]);
+  const base = pos.length / 3;
+  const ring = [[], [], [], []];
+  for (let k = 0; k < nv; k++) { ring[0].push([k, 0]); ring[1].push([k, nv - 1]); ring[2].push([0, k]); ring[3].push([nv - 1, k]); }
+  let at = base;
+  for (const r of ring) { const top = r.map(([i, j]) => j * nv + i); const bot = []; for (const [i, j] of r) { pos.push(i, j, 1); bot.push(at++); } for (let k = 0; k < nv - 1; k++) idx.push(top[k], bot[k], top[k + 1], top[k + 1], bot[k], bot[k + 1]); }
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pos), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+  return { vao, count: idx.length, step: s };
+}
+
+async function gunzip(buf) {
+  const s = new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip")));
+  return await s.arrayBuffer();
+}
+function ground(x, z) {
+  const fx = Math.min(Math.max(x / CELL - 0.5, 0), N - 1.001), fy = Math.min(Math.max(z / CELL - 0.5, 0), N - 1.001);
+  const ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
+  const a = H[iy * N + ix] * (1 - tx) + H[iy * N + ix + 1] * tx, b = H[(iy + 1) * N + ix] * (1 - tx) + H[(iy + 1) * N + ix + 1] * tx;
+  return a * (1 - ty) + b * ty;
+}
+
+// ---- camera ----
+let px, py, pz, yaw = Math.PI, pitch = -0.3, speed = 500, mode = "tour", tourT = 0, names = true;
+const keys = {};
+const SCALE = () => (keys.ControlLeft || keys.ControlRight ? 40 : keys.ShiftLeft || keys.ShiftRight ? 8 : 1);
+
+function resize() { const r = Math.min(devicePixelRatio || 1, 2); cv.width = Math.round(innerWidth * r); cv.height = Math.round(innerHeight * r); }
+addEventListener("resize", resize); resize();
+
+cv.addEventListener("click", () => { if (mode === "tour") setMode("free"); if (!("ontouchstart" in window)) cv.requestPointerLock && cv.requestPointerLock(); });
+addEventListener("mousemove", e => { if (document.pointerLockElement === cv) { yaw -= e.movementX * 0.0025; pitch = Math.max(-1.55, Math.min(1.55, pitch - e.movementY * 0.0025)); } });
+let touch = null;
+cv.addEventListener("touchstart", e => { if (mode === "tour") setMode("free"); touch = e.touches[0]; }, { passive: true });
+cv.addEventListener("touchmove", e => { const t = e.touches[0]; if (touch) { yaw -= (t.clientX - touch.clientX) * 0.005; pitch = Math.max(-1.55, Math.min(1.55, pitch - (t.clientY - touch.clientY) * 0.005)); touch = t; } }, { passive: true });
+cv.addEventListener("touchend", () => { touch = null; });
+addEventListener("wheel", e => { speed = Math.min(6000, Math.max(20, speed * (e.deltaY < 0 ? 1.2 : 1 / 1.2))); }, { passive: true });
+addEventListener("keydown", e => {
+  keys[e.code] = true;
+  if (e.code === "KeyN") toggleNames();
+  if (e.code === "KeyO") { setMode("free"); px = SIZE / 2; pz = SIZE * 0.9; py = 52000; yaw = Math.PI; pitch = -1.1; }
+  if (e.code === "KeyT") setMode(mode === "tour" ? "free" : "tour");
+  if (["Space", "ArrowUp", "ArrowDown"].includes(e.code)) e.preventDefault();
+});
+addEventListener("keyup", e => { keys[e.code] = false; });
+function setMode(m) { mode = m; $("bTour").textContent = m === "tour" ? "Take control" : "Auto tour"; }
+$("bTour").onclick = () => setMode(mode === "tour" ? "free" : "tour");
+function toggleNames() { names = !names; if (!names) for (const l of pool) l.style.display = "none"; }
+$("bNames").onclick = toggleNames;
+for (const [id, k] of [["pF", "KeyW"], ["pB", "KeyS"], ["pU", "KeyE"], ["pD", "KeyQ"]]) { const b = $(id); const on = e => { e.preventDefault(); if (mode === "tour") setMode("free"); keys[k] = true; }, off = () => { keys[k] = false; }; b.addEventListener("touchstart", on, { passive: false }); b.addEventListener("touchend", off); b.addEventListener("mousedown", on); b.addEventListener("mouseup", off); }
+
+// ---- labels ----
+const pool = []; for (let i = 0; i < 90; i++) { const d = document.createElement("div"); d.className = "lab"; document.body.appendChild(d); pool.push(d); }
+function labels(vp, cam, fw) {
+  if (!names) return;
+  const W = innerWidth, Hh = innerHeight, occ = []; let used = 0;
+  const cand = [];
+  const add = (txt, x, y, z, size, maxd, col, prio) => { const dx = x - cam[0], dy = y - cam[1], dz = z - cam[2], d = Math.hypot(dx, dy, dz); if (d < maxd && d > 1 && (dx * fw[0] + dy * fw[1] + dz * fw[2]) / d > 0.3) cand.push([prio, d, txt, x, y, z, size, col]); };
+  for (const s of D.settlements) { const k = s[1]; add(s[0], s[2], ground(s[2], s[3]) + 60, s[3], k === "city" ? 26 : k === "town" ? 19 : k === "village" ? 14 : 12, k === "city" ? 80000 : k === "town" ? 30000 : k === "village" ? 6000 : 1500, "#fff", k === "city" ? 0 : k === "town" ? 1 : 3); }
+  for (const p of D.peaks) add(p[0], p[1], p[3] + 40, p[2], 14, 25000, "#ffecc8", 2);
+  for (const l of D.lakes) add(l[0], l[1], SEA + 30, l[2], 14, 20000, "#bfe1ff", 4);
+  if (py - ground(px, pz) > 2500) for (const r of D.regions) add(r[0], r[1], 3200, r[2], 28, 120000, "#fff59a", 0);
+  cand.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  for (const c of cand) {
+    if (used >= pool.length) break;
+    const x = c[3], y = c[4], z = c[5];
+    const cx = vp[0] * x + vp[4] * y + vp[8] * z + vp[12], cy = vp[1] * x + vp[5] * y + vp[9] * z + vp[13], cw = vp[3] * x + vp[7] * y + vp[11] * z + vp[15];
+    if (cw <= 0) continue;
+    const sx = (cx / cw * 0.5 + 0.5) * W, sy = (1 - (cy / cw * 0.5 + 0.5)) * Hh;
+    if (sx < 0 || sy < 70 || sx > W || sy > Hh) continue;
+    const w = c[2].length * c[6] * 0.58, h = c[6] + 2;
+    let ok = true; for (const o of occ) if (sx - w / 2 < o[0] + o[2] && sx + w / 2 > o[0] && sy < o[1] + o[3] && sy + h > o[1]) { ok = false; break; }
+    if (!ok) continue;
+    occ.push([sx - w / 2, sy, w, h]);
+    const el = pool[used++]; el.style.display = "block"; el.textContent = c[2]; el.style.fontSize = c[6] + "px"; el.style.color = c[7];
+    el.style.transform = `translate(${Math.round(sx - w / 2)}px,${Math.round(sy)}px)`;
+  }
+  for (let i = used; i < pool.length; i++) pool[i].style.display = "none";
+}
+
+// ---- frame ----
+let last = performance.now(), fps = 60, drawn = 0;
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now; fps = fps * 0.95 + (1 / Math.max(dt, 1e-4)) * 0.05;
+  if (mode === "tour") {
+    tourT += dt / 110; const a = tourT * Math.PI * 2, r = SIZE * 0.32;
+    px = SIZE / 2 + Math.cos(a) * r; pz = SIZE / 2 + Math.sin(a) * r;
+    const alt = 450 + 2300 * (0.5 - 0.5 * Math.cos(a * 2));
+    py += (ground(px, pz) + alt - py) * Math.min(1, dt * 1.5);
+    const ty = -a - Math.PI / 2 + Math.PI; let dy = ty - yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); yaw += dy * Math.min(1, dt * 2); pitch += (-0.2 - pitch) * Math.min(1, dt * 1.5);
+  } else {
+    const sp = speed * SCALE(), fx = Math.sin(yaw) * Math.cos(pitch), fy = Math.sin(pitch), fz = Math.cos(yaw) * Math.cos(pitch);
+    if (keys.KeyW || keys.ArrowUp) { px += fx * sp * dt; py += fy * sp * dt; pz += fz * sp * dt; }
+    if (keys.KeyS || keys.ArrowDown) { px -= fx * sp * dt; py -= fy * sp * dt; pz -= fz * sp * dt; }
+    if (keys.KeyD || keys.ArrowRight) { px -= Math.cos(yaw) * sp * dt; pz += Math.sin(yaw) * sp * dt; }
+    if (keys.KeyA || keys.ArrowLeft) { px += Math.cos(yaw) * sp * dt; pz -= Math.sin(yaw) * sp * dt; }
+    if (keys.KeyE) py += sp * dt; if (keys.KeyQ) py -= sp * dt;
+    px = Math.min(Math.max(px, -5000), SIZE + 5000); pz = Math.min(Math.max(pz, -5000), SIZE + 5000);
+  }
+  const gh = ground(px, pz); if (py < gh + 6) py = gh + 6;
+  const fw = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
+  const vp = mul(persp(66 * Math.PI / 180, cv.width / cv.height, 4, 150000), look([px, py, pz], fw));
+  gl.viewport(0, 0, cv.width, cv.height);
+  gl.clearColor(0.7, 0.8, 0.88, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(program);
+  gl.uniformMatrix4fv(loc.uVP, false, vp); gl.uniform3f(loc.uCam, px, py, pz);
+  drawn = 0; const nc = Math.ceil(N / CH);
+  for (let cy = 0; cy < nc; cy++) for (let cx = 0; cx < nc; cx++) {
+    const mx = (cx * CH + CH / 2) * CELL, mz = (cy * CH + CH / 2) * CELL, ex = mx - px, ez = mz - pz, d = Math.hypot(ex, ez);
+    if (ex * fw[0] + ez * fw[2] < -CH * CELL * 1.1 && d > CH * CELL * 1.5) continue;
+    const s = d < 3500 ? 0 : d < 8000 ? 1 : d < 16000 ? 2 : d < 32000 ? 3 : 4, L = lods[s];
+    gl.uniform2f(loc.uChunk, cx * CH, cy * CH); gl.uniform1f(loc.uStep, STEPS[s]); gl.uniform1f(loc.uDrop, 30 + 22 * STEPS[s]);
+    gl.bindVertexArray(L.vao); gl.drawElements(gl.TRIANGLES, L.count, gl.UNSIGNED_SHORT, 0); drawn++;
+  }
+  labels(vp, [px, py, pz], fw);
+  const sec = String.fromCharCode(65 + Math.min(4, Math.max(0, Math.floor(px / 10000)))) + (Math.min(4, Math.max(0, Math.floor(pz / 10000))) + 1);
+  $("hud").textContent = `${Math.round(fps)} fps   ${Math.round(py - gh)} m up   sector ${sec}   speed ${Math.round(speed * SCALE())} m/s   ${mode === "tour" ? "auto tour (click to take control)" : ""}`;
+  requestAnimationFrame(frame);
+}
+
+async function main() {
+  try {
+    D = await (await fetch("demo.json")).json();
+    N = D.n; CELL = D.cell_m; SIZE = D.size_m; SEA = D.sea;
+    $("lp").textContent = "terrain...";
+    const z = await gunzip(await (await fetch("height.u16.gz")).arrayBuffer());
+    const u = new Uint16Array(z); H = new Float32Array(u.length);
+    for (let i = 0; i < u.length; i++) H[i] = D.h_min + u[i] / 65535 * (D.h_max - D.h_min);
+    $("lp").textContent = "colours...";
+    const img = new Image(); img.src = "color.jpg"; await img.decode();
+    program = prog(VS, FS);
+    for (const n of ["uVP", "uChunk", "uStep", "uDrop", "uN", "uCell", "uCam", "uH", "uC", "uFog", "uFogD"]) loc[n] = gl.getUniformLocation(program, n);
+    lods = STEPS.map(template);
+    hTex = gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, hTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, N, N, 0, gl.RED, gl.FLOAT, H);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    cTex = gl.createTexture(); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, cTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img); gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.useProgram(program); gl.uniform1i(loc.uH, 0); gl.uniform1i(loc.uC, 1); gl.uniform1f(loc.uN, N); gl.uniform1f(loc.uCell, CELL);
+    gl.uniform3f(loc.uFog, 0.7, 0.8, 0.88); gl.uniform1f(loc.uFogD, 1 / 45000);
+    gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
+    px = SIZE / 2; pz = SIZE * 0.9; py = ground(px, pz) + 900;
+    const q = new URLSearchParams(location.search);
+    if (q.has("cam")) { const c = q.get("cam").split(",").map(Number); px = c[0]; pz = c[1]; py = ground(px, pz) + c[2]; yaw = c[3] * Math.PI / 180; pitch = c[4] * Math.PI / 180; setMode("free"); }
+    $("load").style.opacity = 0; setTimeout(() => $("load").style.display = "none", 600);
+    window.__ready = true;
+    requestAnimationFrame(frame);
+  } catch (e) { fail("Could not start the demo: " + e.message); console.error(e); }
+}
+if (gl) main();
+</script></body></html>

@@ -25,8 +25,8 @@ ul.l{padding-left:20px}ul.l li{margin:6px 0}footer{margin:70px 0 36px;font-size:
 </style></head><body><div class="w">
 <header><img src="icon.svg" alt="terroir: contour lines round a massif, a river, a road and a settlement"><div><h1>terroir</h1>
 <p class="lead">A whole strategy-game world from a seed, as data and not pictures: terrain, rivers, climate, forests, cities with named streets and lots, roads and bridges. One lossless file of 3.63 MB for 50 x 50 km, so any engine decides how to draw it.</p>
-<a class="btn" href="https://github.com/javimosch/terroir/releases/latest">Download</a><a class="btn o" href="https://github.com/javimosch/terroir">GitHub</a></div></header>
-<p class="note"><strong>Early (terroir 0.10.0).</strong> MIT licence. Linux x86-64 only. The terrain is checked against real landscapes (below), the rest is plausible, not measured. One seed makes a world in about 26 seconds on 8 cores.</p>
+<a class="btn" href="https://github.com/javimosch/terroir/releases/latest">Download</a><a class="btn o" href="demo/">Fly over a world</a><a class="btn o" href="https://github.com/javimosch/terroir">GitHub</a></div></header>
+<p class="note"><strong>Early (terroir 0.10.0).</strong> MIT licence. Linux x86-64 only. The terrain is checked against real landscapes (below), the rest is plausible, not measured. One seed makes a world in about 25 seconds on 8 cores.</p>
 <img class="hero" src="img/hero.jpg" width="1100" height="1100" alt="A 50 km world seen from above: a massif with valleys, rivers, lakes, settlements and roads">
 <p class="cap">Seed 7, <code>terroir gen --archetype highlands --out w --look</code>: hillshade, rivers by order, lakes, roads (orange) and settlements (red). 429 settlements, 1314 km of roads, 308 bridges.</p>
 
@@ -39,6 +39,7 @@ ul.l{padding-left:20px}ul.l li{margin:6px 0}footer{margin:70px 0 36px;font-size:
 
 <h2>Fly over it</h2>
 <img class="hero" style="margin-top:0" src="img/fly.jpg" width="1100" height="618" loading="lazy" alt="terroir-view: the 50 km world seen from 5 km up, with region, peak and settlement names">
+<p><a class="btn" href="demo/">Fly over this world in your browser</a> (WebGL 2, 1.8 MB, no install)</p>
 <p class="cap"><code>tools/view/terroir-view w</code>: a quick fly-over of a whole world with names, made to see what a seed gave you. Built from source (Linux, X11); a viewer, not a renderer: baked light, no trees, no water shading.</p>
 
 <h2>Cities with streets and lots</h2>
