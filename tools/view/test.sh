@@ -52,6 +52,12 @@ CAM=$(cat "$W/w/cam.txt")
 for R in 500 0; do
     (cd "$W" && xvfb-run -a -s "-screen 0 1280x720x24" "$OLDPWD/terroir-view" "$W/w" --size 1280x720 --cam "$CAM" --prop-range $R --shot "p$R.png" --state "s$R.json" >/dev/null 2>&1)
 done
+python3 - "$W/w" <<'P'
+import json, sys
+p = json.load(open(sys.argv[1] + "/props.json")); p["hide_lots"] = True
+json.dump(p, open(sys.argv[1] + "/props.json", "w"))
+P
+(cd "$W" && xvfb-run -a -s "-screen 0 1280x720x24" "$OLDPWD/terroir-view" "$W/w" --size 1280x720 --cam "$CAM" --prop-range 0 --shot "ph.png" >/dev/null 2>&1)
 python3 - "$W" <<'P'
 import json, sys
 from PIL import Image, ImageChops
@@ -61,5 +67,7 @@ assert near["props_drawn"] == 1, near
 assert far["props_drawn"] == 0, far
 a, b = Image.open(w + "/p500.png").convert("RGB"), Image.open(w + "/p0.png").convert("RGB")
 assert ImageChops.difference(a, b).getbbox() is not None, "the prop changed nothing in the frame"
+h = Image.open(w + "/ph.png").convert("RGB")
+assert ImageChops.difference(b, h).getbbox() is not None, "hide_lots changed nothing: the settlement boxes are still drawn"
 print("ok   a prop is drawn near (1 drawn, the missing model is skipped), and not beyond --prop-range")
 P
