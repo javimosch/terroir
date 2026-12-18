@@ -178,6 +178,16 @@ func cover_rows(h, n, cell_m, sea, lake, acc, tarr, parr, seed, y0, y1, lc, tc, 
             // tree cover at half resolution: the average of the four cells, written once by the top-left cell's row pair
             if x % 2 == 0 && y % 2 == 0 && x + 1 < n && y + 1 < n {
                 o := (y / 2) * n2 + x / 2
+                // clumping: where the trees stand is decided by a noise at about 450 m. A smooth fraction of 0.2 would put a fifth of a tree on every cell (lone trees across
+                // a field); here the same 0.2 is dense woods on a fifth of the ground and nothing elsewhere, while a closed forest stays closed apart from a few glades.
+                tt := fc + fb
+                if tt > 0.0 {
+                    u := fbm2(km_x * 2.2, km_y * 2.2, seed + 83, 3, 2.1)
+                    clump := smoothstep(0.38, 0.62, tt + (u - 0.5) * 1.3)
+                    dens := clampf(0.55 + 0.6 * tt, 0.0, 1.0) * clump
+                    fc = clampf(fc / tt * dens, 0.0, 1.0)
+                    fb = clampf(fb / tt * dens, 0.0, 1.0)
+                }
                 poke_u8(tc, o, int(clampf(fc, 0.0, 1.0) * 255.0 + 0.5))
                 poke_u8(tb, o, int(clampf(fb, 0.0, 1.0) * 255.0 + 0.5))
             }
@@ -255,6 +265,19 @@ func climate_stats(h, n, sea, tarr, parr, lc, tc, tb) (js) {
         }
         k = k + 1
     }
+    // how clumped the trees are: of the 64 m cells with any tree cover (over 5%), the share where it is sparse (under 40%), which a renderer scatters as lone trees
+    n2 := n / 2
+    ncov := 0
+    nsparse := 0
+    ty := 0
+    for ty < n2 * n2 {
+        cv := peek_u8(tc, ty) + peek_u8(tb, ty)
+        if cv > 12 {
+            ncov = ncov + 1
+            if cv < 102 { nsparse = nsparse + 1 }
+        }
+        ty = ty + 1
+    }
     forest := counts[5] + counts[6] + counts[7]
-    js = "{\"land_cover_percent\":{" + parts + "},\"forest_percent_of_land\":" + fnum(100.0 * float(forest) / float(land + 1)) + ",\"treeline_m\":" + fnum(tl) + ",\"temperature_c\":{\"mean\":" + fnum(ts / float(land + 1)) + ",\"min\":" + fnum(tmin) + ",\"max\":" + fnum(tmax) + "},\"precipitation_mm\":{\"mean\":" + fnum(ps / float(land + 1)) + ",\"min\":" + fnum(pmin) + ",\"max\":" + fnum(pmax) + "}}"
+    js = "{\"land_cover_percent\":{" + parts + "},\"forest_percent_of_land\":" + fnum(100.0 * float(forest) / float(land + 1)) + ",\"tree_cells_percent\":" + fnum(100.0 * float(ncov) / float(n2 * n2)) + ",\"sparse_tree_cells_percent_of_tree_cells\":" + fnum(100.0 * float(nsparse) / float(ncov + 1)) + ",\"treeline_m\":" + fnum(tl) + ",\"temperature_c\":{\"mean\":" + fnum(ts / float(land + 1)) + ",\"min\":" + fnum(tmin) + ",\"max\":" + fnum(tmax) + "},\"precipitation_mm\":{\"mean\":" + fnum(ps / float(land + 1)) + ",\"min\":" + fnum(pmin) + ",\"max\":" + fnum(pmax) + "}}"
 }

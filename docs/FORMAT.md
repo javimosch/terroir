@@ -88,6 +88,8 @@ reservoir of moisture that a slope forces out (lift measured over a 2 km baselin
 That gives wet windward flanks and a rain shadow behind a range. Land cover is decided per cell from temperature, rainfall, slope and drainage (snow below -4 C, a treeline at 1 C,
 bare rock on slopes over 42 degrees, forest by temperature and moisture with conifers cold and broadleaf warm, grass, scrub or desert when dry, wetland on flat land with big drainage).
 
+Tree cover is clumped (0.12): each 64 m cell gets a cover fraction from the climate as before, but where the trees stand is decided by a noise at about 450 m, so the same 20% is dense woods on a fifth of the ground and nothing elsewhere (and a closed forest keeps a few glades) instead of a fifth of a tree on every cell, which a renderer scatters as lone trees across open fields. The mean cover is unchanged (0.426 to 0.421 on the default world); the share of tree cells where the cover is sparse (under 40%) went from 25% to 6% (`world.json` `climate_stats`: `tree_cells_percent`, `sparse_tree_cells_percent_of_tree_cells`). Not done: hedgerows and tree lines, and tree species positions (a renderer still scatters the individual trees).
+
 ## How settlements and roads are made
 Every 128 m cell gets a suitability for living: flat ground (slope under 11 degrees), low rather than high, water within about 600 m (a river of order 2 or more), fertile land cover, not water, snow or rock.
 Settlements are placed by tier, each tier taking the best remaining places and blocking its neighbours: one city (about 60 to 120 thousand people, 20 km from anything else of its tier), towns (7 km apart,

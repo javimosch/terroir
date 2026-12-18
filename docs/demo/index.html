@@ -27,7 +27,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;background:li
 <div id="bar"><b>terroir</b><span>fly-over of a generated 50 km world</span><span class="sp"></span><button id="bTour">Auto tour</button><button id="bNames">Names</button><a href="../">About terroir</a><a href="https://github.com/javimosch/terroir">GitHub</a></div>
 <div id="hud"></div>
 <div id="help"><span class="k"><b>Click</b> to look around with the mouse, <b>W A S D</b> move, <b>Q / E</b> down / up, <b>Shift</b> faster (x8), <b>Ctrl</b> x40, wheel: speed, <b>O</b> overview, <b>Esc</b> releases the mouse.<br></span>
-Baked from a real <code>terroir gen</code> world (seed 7, highlands) at 64 m. Terrain, rivers, roads, streets, houses and names; no trees.</div>
+Baked from a real <code>terroir gen</code> world (seed 7, highlands) at 64 m. Terrain, rivers, roads, streets, houses, trees (low-poly, scattered from the baked cover) and names.</div>
 <div class="pad l"><button id="pF">&#9650;</button><button id="pB">&#9660;</button></div>
 <div class="pad r"><button id="pU">+</button><button id="pD">&minus;</button></div>
 <div id="load"><div>Loading the world...</div><div id="lp" style="font-size:14px;opacity:.8"></div></div>
@@ -66,6 +66,14 @@ void main(){ float c = cos(iRP.x), s = sin(iRP.x); vec3 l = aP * iSize;
   float d = length(iPos - uCam); vDist = d;
   float sh = 0.52 + 0.5 * max(dot(n, normalize(vec3(-0.45, 0.78, -0.45))), 0.0);
   vCol = uPal[int(iRP.y)] * sh;
+  gl_Position = d > uRange ? vec4(2.0, 2.0, 2.0, 1.0) : uVP * vec4(p, 1.0); }`;
+
+const TVS = `#version 300 es
+in vec3 aP; in vec3 aN; in vec3 iPos; in vec3 iSz; uniform mat4 uVP; uniform vec3 uCam; uniform vec3 uCol; uniform float uRange;
+out vec3 vCol; out float vDist;
+void main(){ vec3 p = iPos + vec3(aP.x * iSz.y, aP.y * iSz.x, aP.z * iSz.y); float d = length(iPos - uCam); vDist = d;
+  float sh = 0.55 + 0.5 * max(dot(normalize(aN), normalize(vec3(-0.45, 0.78, -0.45))), 0.0);
+  vCol = uCol * (0.8 + 0.4 * iSz.z) * sh;
   gl_Position = d > uRange ? vec4(2.0, 2.0, 2.0, 1.0) : uVP * vec4(p, 1.0); }`;
 const SFS = `#version 300 es
 precision highp float; in vec3 vCol; in float vDist; uniform vec3 uFog; uniform float uFogD; out vec4 o;
@@ -160,6 +168,52 @@ function houses(buf) {              // 10 bytes a lot, see tools/web/bake.py
     inst.set([x, ground(x, z), z, w, h, d, r, pr], i * 8);
   }
   return inst;
+}
+
+// ---- trees: low-poly conifers (cones) and broadleaf domes, scattered per 64 m cell from the baked cover, around the camera only ----
+let tProg, TR = null, TC = null, tMeshes = [], tBuilt = [-1e9, -1e9], tN = [0, 0];
+const TMAX = 36000, TRANGE = 1700;
+function hash2i(a, b, c) { let h = (Math.imul(a, 374761393) + Math.imul(b, 668265263) + Math.imul(c, 2147483647 / 7 | 0)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296; }
+function treeMesh(kind) {      // pos + normal triangles, unit height, unit diameter (the instance scales them)
+  const d = [], S = 7;
+  const tri = (a, b, c) => { const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2]; const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]; for (const q of [a, b, c]) d.push(...q, ...n); };
+  const ring = (y, r, i) => [Math.cos(i / S * 6.2832) * r * 0.5, y, Math.sin(i / S * 6.2832) * r * 0.5];
+  if (kind === 0) {            // conifer: a trunk stub and a tall cone
+    for (let i = 0; i < S; i++) { const a = ring(0.08, 1, i), b = ring(0.08, 1, i + 1); tri(a, [0, 1, 0], b); const c = ring(0.0, 0.18, i), e = ring(0.0, 0.18, i + 1); tri(c, ring(0.1, 0.18, i), e); }
+  } else {                      // broadleaf: a dome on a trunk
+    const L = [[0.22, 0.55], [0.55, 1.0], [0.82, 0.78], [1.0, 0.0]];
+    for (let i = 0; i < S; i++) { let pr = [0.22, 0.2]; for (const [y, r] of L) { tri(ring(pr[0], pr[1], i), ring(y, r, i), ring(pr[0], pr[1], i + 1)); tri(ring(pr[0], pr[1], i + 1), ring(y, r, i), ring(y, r, i + 1)); pr = [y, r]; } }
+  }
+  const f = new Float32Array(d), vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, f, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+  const ib = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, ib); gl.bufferData(gl.ARRAY_BUFFER, TMAX * 24, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 24, 0); gl.vertexAttribDivisor(2, 1);
+  gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, gl.FLOAT, false, 24, 12); gl.vertexAttribDivisor(3, 1);
+  return { vao, ib, verts: f.length / 6 };
+}
+function buildTrees(cx, cz) {
+  const out = [new Float32Array(TMAX * 6), new Float32Array(TMAX * 6)], cnt = [0, 0], r = Math.ceil(TRANGE / CELL) + 1, ix = Math.floor(cx / CELL), iy = Math.floor(cz / CELL);
+  const tooFar = (x, z) => (x - cx) * (x - cx) + (z - cz) * (z - cz) > TRANGE * TRANGE;
+  for (let j = iy - r; j <= iy + r; j++) for (let i = ix - r; i <= ix + r; i++) {
+    if (i < 0 || j < 0 || i >= N || j >= N) continue;
+    const v = TR[j * N + i]; if (!v) continue;
+    const c = v >> 4, b = v & 15, tot = (c + b) / 15, x0 = i * CELL, z0 = j * CELL;
+    if (tooFar(x0 + CELL / 2, z0 + CELL / 2)) continue;
+    const mx = x0 + CELL / 2, mz = z0 + CELL / 2;
+    let town = false; for (const s of D.settlements) { const dx = s[2] - mx, dz = s[3] - mz; if (dx * dx + dz * dz < (s[4] * 0.9) * (s[4] * 0.9)) { town = true; break; } }
+    if (town) continue;
+    const n = Math.round(Math.min(1, tot * 1.25) * 22);
+    for (let k = 0; k < n; k++) {
+      const u = hash2i(i, j, k * 3 + 1), w = hash2i(i, j, k * 3 + 2);
+      const kd = (c + b) === 0 ? 1 : (hash2i(i, j, k * 7 + 5) * (c + b) < c ? 0 : 1);
+      const x = x0 + u * CELL, z = z0 + w * CELL; if (cnt[kd] >= TMAX) continue;
+      const y = ground(x, z), o = cnt[kd]++ * 6, sz = 0.7 + 0.6 * hash2i(i, j, k * 11 + 9);
+      const B = out[kd]; B[o] = x; B[o + 1] = y; B[o + 2] = z; B[o + 3] = (kd === 0 ? 14 : 9) * sz; B[o + 4] = (kd === 0 ? 5.5 : 8.5) * sz; B[o + 5] = hash2i(i, j, k * 13 + 7);
+    }
+  }
+  for (let m = 0; m < 2; m++) { gl.bindBuffer(gl.ARRAY_BUFFER, tMeshes[m].ib); gl.bufferSubData(gl.ARRAY_BUFFER, 0, out[m], 0, cnt[m] * 6); tN[m] = cnt[m]; }
+  tBuilt = [cx, cz];
 }
 
 async function gunzip(buf) {
@@ -279,6 +333,13 @@ function frame(now) {
     gl.bindVertexArray(boxes.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, boxes.n);
     gl.useProgram(program);
   }
+  if (tMeshes.length && TR) {
+    if (Math.hypot(px - tBuilt[0], pz - tBuilt[1]) > 150) buildTrees(px, pz);
+    gl.useProgram(tProg); gl.uniformMatrix4fv(gl.getUniformLocation(tProg, "uVP"), false, vp); gl.uniform3f(gl.getUniformLocation(tProg, "uCam"), px, py, pz);
+    gl.uniform3f(gl.getUniformLocation(tProg, "uFog"), 0.7, 0.8, 0.88); gl.uniform1f(gl.getUniformLocation(tProg, "uFogD"), 1 / 45000); gl.uniform1f(gl.getUniformLocation(tProg, "uRange"), TRANGE);
+    for (let m = 0; m < 2; m++) { gl.uniform3f(gl.getUniformLocation(tProg, "uCol"), ...(m === 0 ? [0.13, 0.30, 0.2] : [0.30, 0.46, 0.2])); gl.bindVertexArray(tMeshes[m].vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, tMeshes[m].verts, tN[m]); }
+    gl.useProgram(program);
+  }
   labels(vp, [px, py, pz], fw);
   const sec = String.fromCharCode(65 + Math.min(4, Math.max(0, Math.floor(px / 10000)))) + (Math.min(4, Math.max(0, Math.floor(pz / 10000))) + 1);
   $("hud").textContent = `${Math.round(fps)} fps   ${Math.round(py - gh)} m up   sector ${sec}   speed ${Math.round(speed * SCALE())} m/s   ${mode === "tour" ? "auto tour (click to take control)" : ""}`;
@@ -295,10 +356,11 @@ async function main() {
     for (let i = 0; i < u.length; i++) H[i] = D.h_min + u[i] / 65535 * (D.h_max - D.h_min);
     $("lp").textContent = "colours...";
     const img = new Image(); img.src = "color.jpg"; await img.decode();
-    program = prog(VS, FS); rProg = prog(RVS, SFS); bProg = prog(BVS, SFS);
+    program = prog(VS, FS); tProg = prog(TVS, SFS); rProg = prog(RVS, SFS); bProg = prog(BVS, SFS);
     $("lp").textContent = "roads and houses...";
     const rd = await (await fetch("roads.json")).json();
     const sg = new Uint16Array(await gunzip(await (await fetch("streets.bin.gz")).arrayBuffer()));
+    TR = new Uint8Array(await gunzip(await (await fetch("trees.u8.gz")).arrayBuffer()));
     SN = await (await fetch("streetnames.json")).json();
     const lotbuf = await gunzip(await (await fetch("lots.bin.gz")).arrayBuffer());
     for (const n of ["uVP", "uChunk", "uStep", "uDrop", "uN", "uCell", "uCam", "uH", "uC", "uFog", "uFogD"]) loc[n] = gl.getUniformLocation(program, n);
@@ -327,6 +389,7 @@ async function main() {
     gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, gl.FLOAT, false, 32, 12); gl.vertexAttribDivisor(3, 1);
     gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 2, gl.FLOAT, false, 32, 24); gl.vertexAttribDivisor(4, 1);
     boxes = { vao: bvao, n: nb };
+    tMeshes = [treeMesh(0), treeMesh(1)];
     gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
     px = SIZE / 2; pz = SIZE * 0.9; py = ground(px, pz) + 900;
     const q = new URLSearchParams(location.search);

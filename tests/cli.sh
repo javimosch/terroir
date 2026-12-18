@@ -176,6 +176,13 @@ assert gap<=250, gap
 vs=set((round(p[0],1),round(p[1],1)) for r in R for p in r[\"pts\"])
 assert all((round(b[\"x\"],1),round(b[\"y\"],1)) in vs for b in B)
 assert all(len(p)==3 for r in R for p in r[\"pts\"])"'
+ok "tree cover is clumped: the stats report the sparse-cell share and it is small where there are trees" 'python3 -c "
+import json
+w=json.load(open(\"w_dense/world.json\"));c=w[\"climate_stats\"]
+assert \"sparse_tree_cells_percent_of_tree_cells\" in c and \"tree_cells_percent\" in c
+if c[\"tree_cells_percent\"]>3: assert c[\"sparse_tree_cells_percent_of_tree_cells\"]<30, c
+w2=json.load(open(\"w_highlands/world.json\"))[\"climate_stats\"]
+if w2[\"tree_cells_percent\"]>3: assert w2[\"sparse_tree_cells_percent_of_tree_cells\"]<30, w2"'
 ok "dense has more settlements than sparse" 'python3 -c "
 import json
 def n(f):

@@ -6,6 +6,7 @@
    lots.bin.gz    10 bytes a lot: x u16 m, y u16 m, width u8 (0.5 m), depth u8 (0.5 m), rotation u8 (2 degrees), floors u8, programme u8, pad u8
    streets.bin.gz 5 u16 a street segment: x0 y0 x1 y1 (m), 1 if an avenue
    streetnames.json  [[name, x, y, length_m, avenue(0/1)], ...]: one label per street or avenue, at the middle of its longest segment (m)
+   trees.u8.gz    n x n bytes at 64 m: conifer cover in the high nibble, broadleaf in the low nibble (0..15), gzip
    demo.json      size, ranges and the names to label (settlements, peaks, lakes, regions)
 usage: bake.py WORLD_DIR OUT_DIR [TERROIR_BINARY]"""
 import gzip, json, os, subprocess, sys, tempfile, zlib
@@ -31,6 +32,11 @@ with tempfile.TemporaryDirectory() as t:
     p = f"{t}/lc.png"
     subprocess.run([tb, "look", world, "--layer", "landcover", "--out", p], check=True, env=env, stdout=subprocess.DEVNULL)
     Image.open(p).convert("RGB").save(f"{out}/color.jpg", quality=80, optimize=True, progressive=True)
+# tree cover (already at 2 cells = 64 m): 4 bits each
+tc = np.frombuffer(zlib.decompress(open(f"{world}/layers/tree_conifer.u8.z", "rb").read()), np.uint8).reshape(m, m)
+tb = np.frombuffer(zlib.decompress(open(f"{world}/layers/tree_broadleaf.u8.z", "rb").read()), np.uint8).reshape(m, m)
+with gzip.GzipFile(f"{out}/trees.u8.gz", "wb", 9, mtime=0) as f:
+    f.write((((tc >> 4) << 4) | (tb >> 4)).astype(np.uint8).tobytes())
 # roads, lots and streets
 cls = {"highway": 0, "main": 1, "secondary": 2, "local": 3}
 roads = json.load(open(f"{world}/vectors/roads.json"))["roads"]
@@ -68,11 +74,11 @@ nm = json.load(open(f"{world}/vectors/names.json"))
 demo = {
     "size_m": w["size_m"], "cell_m": w["cell_m"] * 2, "n": m, "h_min": lo, "h_max": hi, "sea": w["sea"],
     "world": {"archetype": w["archetype"], "seed": w["seed"], "generator": w["generator"]},
-    "settlements": [[s["name"], s["kind"], round(s["x"]), round(s["y"])] for s in st],
+    "settlements": [[s["name"], s["kind"], round(s["x"]), round(s["y"]), round(s["r"])] for s in st],
     "peaks": [[p["name"], round(p["x"]), round(p["y"]), round(p["z"])] for p in nm["peaks"]],
     "lakes": [[l["name"], round(l["x"]), round(l["y"])] for l in nm["lakes"] if l["area_km2"] >= 0.1],
     "regions": [[r["name"], round(r["x"]), round(r["y"])] for r in nm["regions"]],
 }
 json.dump(demo, open(f"{out}/demo.json", "w"), separators=(",", ":"))
-for f in ("height.u16.gz", "color.jpg", "demo.json", "roads.json", "lots.bin.gz", "streets.bin.gz", "streetnames.json"):
+for f in ("height.u16.gz", "color.jpg", "demo.json", "roads.json", "lots.bin.gz", "streets.bin.gz", "streetnames.json", "trees.u8.gz"):
     print(f, os.path.getsize(f"{out}/{f}"))

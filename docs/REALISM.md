@@ -49,7 +49,7 @@ The temperate preset on the fitted highlands world (a 50 km Alpine-like massif, 
 |---|---|---|
 | treeline (highest forest) | 2120 m (25 km test world) | about 2000-2300 m |
 | mean rainfall | about 1000 mm, 550 to 3500 | about 1000-1500 mm, inner valleys 500-600 mm, windward flanks above 2000 mm |
-| forest share of land | 54% | about 35-45%, so a little high |
+| forest share of land | 44% (0.12) | about 35-45%, so a little high |
 | bare rock and snow | 17% | about 20-25% with glaciers |
 These are plausibility checks from published values, not a fit: there is no climate data in the repository. The rain shadow is visible (`terroir look DIR --layer precip`). Not yet checked: seasonal climate,
 temperature inversions, glaciers, soil, and the arid, tropical and boreal presets beyond a mean temperature and rainfall test.
