@@ -23,7 +23,7 @@ try:
         except Exception: time.sleep(0.1)
     else: raise SystemExit("no virtual display")
     env = dict(os.environ, DISPLAY=DISP, LIBGL_ALWAYS_SOFTWARE="1")
-    proc = subprocess.Popen([viewer, world, "--size", "1280x720", "--state", state], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen([viewer, world, "--size", "1280x720", "--state", state, "--mid-range", "300", "--far-range", "600"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     root = d.screen().root
     def find():
         for w in root.query_tree().children:
