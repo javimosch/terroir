@@ -273,7 +273,7 @@ func place_settlements(n4, cell4, seed, plan, s_flat, s_city, s_town, s_vill, ce
             if k == 0 { pop = 60000 + int(hash2(popidx, 5, seed + 431) * 60000.0) }
             if k == 1 { pop = int(14000.0 / pow(float(placed + 1), 0.8) * (0.8 + 0.4 * hash2(popidx, 5, seed + 431))) }
             if k == 2 { pop = 350 + int(hash2(popidx, 5, seed + 431) * 1200.0) }
-            list = append(list, Settle{name: settle_name(seed, popidx), kind: kind_name(k), x: (float(cx) + 0.5) * cell4, y: (float(cy) + 0.5) * cell4, pop: pop, r: kind_radius_m(k, pop)})
+            list = append(list, Settle{name: unique_settle_name(seed, popidx, list), kind: kind_name(k), x: (float(cx) + 0.5) * cell4, y: (float(cy) + 0.5) * cell4, pop: pop, r: kind_radius_m(k, pop)})
             cells = append(cells, best)
             popidx = popidx + 1
             j := k

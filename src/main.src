@@ -42,7 +42,7 @@ func die(code, msg) {
     exit(code)
 }
 
-func version() (s) { s = "0.9.0" }
+func version() (s) { s = "0.10.0" }
 
 func guide_lines() (t) {
     t = []string{}
@@ -50,6 +50,7 @@ func guide_lines() (t) {
     t = append(t, "    make a world: terrain eroded by its own rivers, a river network, statistics; writes DIR/world.json, layers/, vectors/")
     t = append(t, "terroir look DIR [--layer height|landcover|temp|precip|trees] [--out FILE.png]   a top-down preview")
     t = append(t, "terroir look DIR --settlement NAME|ID|city|town|village [--size PX] [--out FILE.png]   a close-up of the streets and lots of one settlement")
+    t = append(t, "terroir names DIR   adds or rewrites the names (vectors/names.json) of a world: streets, roads, rivers, lakes, peaks, passes, regions, sectors, landmarks")
     t = append(t, "terroir stats DIR                    slope, hypsometry, drainage and Hack's law, to compare with real landscapes")
     t = append(t, "terroir export DIR --out OUT [--tile CELLS]   generic files for any engine: tiled 16-bit PNG heightmaps (shared edges), PNG masks, GeoJSON")
     t = append(t, "terroir pack DIR --out FILE | unpack FILE --out DIR   one lossless file per world (heights as an interpolating pyramid with Rice codes)")
@@ -94,7 +95,7 @@ func guide(human) {
 func help_json() {
     j := "{\"ok\":true,\"tool\":\"terroir\",\"version\":" + json(version()) + ",\"output\":\"json\",\"commands\":{"
     j = j + "\"gen\":{\"args\":[],\"flags\":[\"--archetype A\",\"--seed N\",\"--size KM\",\"--cell M\",\"--relief M\",\"--iterations N\",\"--river-km2 X\",\"--erosion K\",\"--diffusion K\",\"--passes N\",\"--rolling X\",\"--jitter X\",\"--talus G\",\"--thermal N\",\"--rejitter X\",\"--massif R\",\"--shape P\",\"--climate PRESET\",\"--wind W|E|N|S\",\"--settlements D\",\"--name NAME\",\"--out DIR\",\"--look\"],\"auth\":false},"
-    j = j + "\"look\":{\"args\":[\"DIR\"],\"flags\":[\"--layer L\",\"--settlement S\",\"--size PX\",\"--out FILE.png\"],\"auth\":false},\"stats\":{\"args\":[\"DIR\"],\"auth\":false},\"pack\":{\"args\":[\"DIR\"],\"flags\":[\"--out FILE\"],\"auth\":false},\"unpack\":{\"args\":[\"FILE\"],\"flags\":[\"--out DIR\"],\"auth\":false},\"export\":{\"args\":[\"DIR\"],\"flags\":[\"--out OUT\",\"--tile CELLS\"],\"auth\":false},\"archetypes\":{\"args\":[],\"auth\":false},"
+    j = j + "\"look\":{\"args\":[\"DIR\"],\"flags\":[\"--layer L\",\"--settlement S\",\"--size PX\",\"--out FILE.png\"],\"auth\":false},\"names\":{\"args\":[\"DIR\"],\"flags\":[],\"auth\":false},\"stats\":{\"args\":[\"DIR\"],\"auth\":false},\"pack\":{\"args\":[\"DIR\"],\"flags\":[\"--out FILE\"],\"auth\":false},\"unpack\":{\"args\":[\"FILE\"],\"flags\":[\"--out DIR\"],\"auth\":false},\"export\":{\"args\":[\"DIR\"],\"flags\":[\"--out OUT\",\"--tile CELLS\"],\"auth\":false},\"archetypes\":{\"args\":[],\"auth\":false},"
     j = j + "\"guide\":{\"args\":[],\"flags\":[\"--human\"],\"auth\":false},\"help-json\":{\"args\":[],\"auth\":false},\"version\":{\"args\":[],\"auth\":false},"
     j = j + "\"telemetry\":{\"args\":[],\"flags\":[\"--off\",\"--on\"],\"auth\":false},\"update\":{\"args\":[],\"flags\":[\"--check\",\"--force\"],\"auth\":false},"
     j = j + "\"install\":{\"args\":[],\"flags\":[\"--prefix DIR\"],\"auth\":false},\"uninstall\":{\"args\":[],\"flags\":[\"--prefix DIR\"],\"auth\":false}},"
@@ -443,6 +444,7 @@ func cmd_gen(a) {
     counts := make([]int, 12)
     rj, nseg, len_km := river_json(h, n, nt.recv, nt.acc, cell, nt.isriver, nt.strahler, nt.indeg, counts)
     if write_file(out + "/vectors/rivers.json", "{\"format\":\"terroir-rivers-0\",\"units\":\"metres\",\"pts\":\"x,y,z,width\",\"rivers\":" + rj + "}") < 0 { die(91, "cannot write rivers.json") }
+    names_js := build_names(out, w, h)
     sj := stats_json(h, w, nt)
     wj := "{\"format\":\"terroir-0\",\"name\":" + json(name) + ",\"archetype\":" + json(arch) + ",\"seed\":" + str(seed) + ",\"n\":" + str(n) + ",\"cell_m\":" + str(cell) + ",\"size_m\":" + str(float(n) * cell) + ",\"sea\":" + str(sea) + ",\"h_min\":" + str(lo) + ",\"h_max\":" + str(hs) + ",\"h_step\":" + str(hq) + ",\"height_max\":" + str(hi) + ",\"river_km2\":" + str(river) + ",\"lake_count\":" + str(nt.nlakes) + ",\"relief\":" + str(relief) + ",\"iterations\":" + str(iters) + ",\"erosion\":" + str(kdt) + ",\"diffusion\":" + str(kdiff) + ",\"passes\":" + str(passes) + ",\"rolling\":" + str(roll) + ",\"jitter\":" + str(jit) + ",\"massif\":" + str(mr) + ",\"shape\":" + str(mpow) + ",\"talus\":" + str(talus) + ",\"thermal\":" + str(tpasses) + ",\"rejitter\":" + str(rejit) + ",\"settlements\":" + nstat + ",\"lots\":" + lstats + ",\"nav\":" + navs + ",\"candidates\":" + csum + ",\"climate\":{\"preset\":" + json(climate) + ",\"t0\":" + str(cl.t0) + ",\"p0\":" + str(cl.p0) + ",\"lapse\":" + str(cl.lapse) + ",\"wind_from\":" + json(windc) + "},\"climate_cell_m\":" + str(cell * 4.0) + ",\"climate_n\":" + str(n4) + ",\"tree_cell_m\":" + str(cell * 2.0) + ",\"tree_n\":" + str(n2) + ",\"climate_stats\":" + cs + ",\"lots_stats\":" + lstats + ",\"nav_stats\":" + navs + ",\"candidates_summary\":" + csum + ",\"settlement_density\":" + json(density) + ",\"settlement_stats\":" + nstat + ",\"layers\":[\"height\",\"lakes\",\"climate_temp\",\"climate_precip\",\"landcover\",\"tree_conifer\",\"tree_broadleaf\",\"roads\",\"nav\"],\"vectors\":[\"rivers\",\"settlements\",\"roads\",\"bridges\",\"lots\"],\"generator\":\"terroir " + version() + "\"}"
     if write_file(out + "/world.json", wj) < 0 { die(91, "cannot write world.json") }
@@ -540,6 +542,14 @@ func cmd_stats(a) {
 }
 
 // the same statistics for any raw little-endian float32 height grid (a real DEM window, for comparison). Measurement only.
+func cmd_names(a) {
+    if len(a) < 3 { die(80, "usage: terroir names DIR   (adds or rewrites vectors/names.json and layers/regions.u8.z of a world)") }
+    w, h := load_world(a[2])
+    if len(read_file(a[2] + "/vectors/lots.json")) == 0 || len(read_file(a[2] + "/vectors/rivers.json")) == 0 { die(92, a[2] + " has no vectors (made by an older terroir?)") }
+    println("{\"ok\":true,\"data\":" + build_names(a[2], w, h) + "}")
+    tel_report(0)
+}
+
 func cmd_measure(a) {
     if len(a) < 3 { die(80, "usage: terroir measure FILE.f32 --n N --cell M [--river-km2 X] [--sea LEVEL]") }
     path := a[2]
@@ -591,6 +601,7 @@ func main() {
     if a[1] == "gen" { cmd_gen(a) return }
     if a[1] == "look" { cmd_look(a) return }
     if a[1] == "stats" { cmd_stats(a) return }
+    if a[1] == "names" { cmd_names(a) return }
     if a[1] == "measure" { cmd_measure(a) return }
     if a[1] == "export" { cmd_export(a) return }
     if a[1] == "pack" { cmd_pack(a) return }

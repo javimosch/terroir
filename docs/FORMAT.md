@@ -20,6 +20,11 @@ vectors/roads.json         {"format","units","pts":"x,y,z","roads":[{"class":"hi
 vectors/bridges.json       {"bridges":[{"x","y","heading":degrees,"span":river width m,"class","w":road width m}]}, where a road crosses a river of Strahler order 2 or more
 vectors/lots.json          {"format":"terroir-lots-0","units":"decimetres","lot":"x,y,width,depth,rotation_deg,floors,programme","street":"x0,y0,x1,y1","settlements":[{"id","kind","angle_deg","street_w","streets":[[x0,y0,x1,y1],...],"avenue_w","avenues":[[x0,y0,x1,y1],...],"lots":[[x,y,w,d,rot,floors,programme],...]}]}
                            `streets` are the sides of the blocks that exist (a village is one grid; a town or city is a patchwork of districts at slightly different angles, with seams between them, two main avenues and a plaza in a city). programme: 0 house, 1 apartment, 2 shop, 3 office, 4 factory, 5 warehouse, 6 farmhouse, 7 barn, 8 church, 9 civic. A lot is a place for a building, not the building.
+vectors/names.json         {"format":"terroir-names-0","sector_grid":{cols,rows,square_m,label},"regions":[{id,name,kind,x,y,area_km2,mean_height_m,site}],"rivers":[{index,name}],"lakes":[{name,x,y,area_km2}],
+                           "peaks":[{name,x,y,z}],"passes":[{name,x,y,z}],"roads":[{index,name,ref,class}],"bridges":[{index,name}],"landmarks":[{kind: pass|airfield|peak|lake|bridge,name,x,y}],
+                           "settlements":[{id,sector,region,"avenues":[names],"streets":{"names":[...],"of":[name index per entry of that settlement's lots.json "streets", -1 for none]},"quarters":[names],quarter_rule}]}
+                           `index` is the position in the array of the same name in vectors/*.json; settlements are in the order of settlements.json and lots.json. Made-up names, deterministic from the seed.
+layers/regions.u8.z        zlib((n/4)^2 u8), the region id per 128 m cell (the id in names.json "regions", 0 none)
 layers/roads.u8.z          zlib((n/4)^2 u8), the road class on the 128 m grid: 0 none, 1 highway, 2 main, 3 secondary, 4 local
 layers/nav.u8.z            zlib(n*n u8), flags per cell: 1 foot, 2 wheels, 4 tracks, 8 buildable, 16 forest cover, 32 ford (a river of order 1 or 2 that a unit can wade; such a cell also has foot)
 candidates.json            what the game may choose from; terroir only proposes: {"chokepoints":[{type: bridge|junction|pass, x, y, width_m, width_class narrow|medium|wide, ...}],
@@ -29,6 +34,18 @@ preview.png                optional, `gen --look`; `look --layer height|landcove
 
 Rivers are polylines from a head or a confluence to the next confluence or the outlet, with the Strahler order and the width at each vertex
 (hydraulic geometry from the drainage area). Heights under rivers are the river surface.
+
+## How names are made (`terroir names DIR` rewrites them; `gen` runs it last)
+A syllable generator with a stable integer hash, so the same seed gives the same names, and no name is copied from a real place. Settlement names are unique in a world.
+- **Rivers**: order 3 and up are named (a brook at order 3, a river above), and a polyline that flows on into a bigger one hands its name down, so one river keeps one name along its length. Orders 1 and 2 are not named.
+- **Lakes** of 0.05 km2 or more; **peaks**: the highest ground within 1.5 km that stands 200 m over the ring 2 km around it (at most 40, 3 km apart); **passes** are the pass chokepoints of candidates.json.
+- **Roads**: "A-B Road" from the settlements within 700 m of the two ends, with a reference (H1 for highways, R for main, S for secondary); local lanes are named only between two settlements.
+- **Bridges** take the root of the nearest named river within 120 m ("Zelmont Bridge", a second one "Zelmont Bridge 2").
+- **Streets**: segments lying on one straight line share a name (a "Street", "Lane" or "Road" by length); a city has two named avenues, a town one.
+- **Regions**: the city and up to seven larger towns are sites and every 128 m cell belongs to the nearest one; the kind (plain, foothills, uplands, highlands, basin, coast) comes from the mean height and relief of its cells.
+- **Sectors**: the map is cut in 10 km squares labelled by column letter and row number (A1 at the north-west corner).
+- **Quarters** (city and towns): quarters[0] (the Old Town) within 0.25 * r of the centre, else quarters[1 + k] for the compass octant k from north, clockwise.
+Not done: names in other languages or styles, names for individual lots, and a street that bends is still several straight segments.
 
 ## What is planned (not built)
 soil, tree stands for gameplay, curved streets and a street network that joins the roads between settlements, a better balanced start search, world edits (craters, ruins);

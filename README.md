@@ -4,7 +4,7 @@
 
 Worlds for RTS games, from the simulation's point of view. A seeded 50 x 50 km landscape as data (heights in metres, river network, lakes, climate, land cover and tree cover, settlements, roads and bridges), with no pictures, so any engine decides how to draw it. One small native binary, written in machin. Same seed, same bytes.
 
-**Early (0.9).** Terrain, rivers, lakes, climate, land cover, tree cover, settlements, roads and bridges. Plus per-cell nav flags and a candidates file (chokepoints, airfields, resources, start sites) that a game can choose from. Plus building lots (a street grid and lots with a programme and floors per settlement). `terroir pack` and `unpack` make one lossless file per world (3.5 MB for 50 km); `terroir export` writes generic files any engine can read (tiled 16-bit PNG heightmaps with shared edges, PNG masks, GeoJSON). Not yet: organic city layouts, more fitted archetypes. **[Website](https://javimosch.github.io/terroir/)** · See [docs/REALISM.md](docs/REALISM.md) for how it compares with real landscapes, and where it does not.
+**Early (0.10).** Terrain, rivers, lakes, climate, land cover, tree cover, settlements, roads and bridges. Plus per-cell nav flags and a candidates file (chokepoints, airfields, resources, start sites) that a game can choose from. Plus building lots (a street grid and lots with a programme and floors per settlement). `terroir pack` and `unpack` make one lossless file per world (3.5 MB for 50 km); `terroir export` writes generic files any engine can read (tiled 16-bit PNG heightmaps with shared edges, PNG masks, GeoJSON). Not yet: organic city layouts, more fitted archetypes. **[Website](https://javimosch.github.io/terroir/)** · See [docs/REALISM.md](docs/REALISM.md) for how it compares with real landscapes, and where it does not.
 
 ![Highlands, 50 km](docs/highlands-50km.jpg)
 
@@ -25,6 +25,7 @@ Or build it: `./build.sh` (needs [machin](https://github.com/javimosch/machin)).
 ./terroir look w                                        # preview.png: hillshade, sea, lakes, rivers by order
 ./terroir look w --layer landcover                      # or temp, precip, trees
 ./terroir gen --settlements dense --out w2                    # sparse | normal | dense
+./terroir names w                                      # (re)makes the names: streets, roads, rivers, peaks, regions, sectors
 ./terroir look w --settlement city                       # a close-up of one settlement: streets, avenues and lots
 ./terroir stats w                                       # slope, hypsometry, drainage density, Hack's law
 ./terroir pack w --out w.terroir                        # one lossless file, 3.5 MB for 50 km; unpack restores it

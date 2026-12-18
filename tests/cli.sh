@@ -147,6 +147,20 @@ for e in L:
     for s in e[\"streets\"]: assert len(s)==4"'
 ok "look --settlement draws a close-up and rejects bad names" '"$B" look w_dense --settlement town --size 300 --out sc.png | grep -q "\"settlement\"" && [ -s sc.png ] && python3 -c "
 import struct;b=open(\"sc.png\",\"rb\").read();w,h,bd,ct=struct.unpack(\">IIBB\",b[16:26]);assert (w,h,ct)==(300,300,2)" && [ $(code look w_dense --settlement nowhere) = 92 ] && [ $(code look w_dense --settlement town --size 50) = 85 ]'
+ok "names: unique settlements, every settlement has a sector and region, streets name every segment, indexes in range" 'python3 -c "
+import json,zlib
+d=\"w_dense/\";n=json.load(open(d+\"vectors/names.json\"));assert n[\"format\"]==\"terroir-names-0\"
+s=json.load(open(d+\"vectors/settlements.json\"))[\"settlements\"];names=[x[\"name\"] for x in s];assert len(set(names))==len(names)
+L=json.load(open(d+\"vectors/lots.json\"))[\"settlements\"];R=json.load(open(d+\"vectors/rivers.json\"))[\"rivers\"];RD=json.load(open(d+\"vectors/roads.json\"))[\"roads\"];BR=json.load(open(d+\"vectors/bridges.json\"))[\"bridges\"]
+assert len(n[\"settlements\"])==len(s)
+for i,e in enumerate(n[\"settlements\"]):
+    assert e[\"id\"]==\"s\"+str(1000+i) and len(e[\"sector\"])>=2 and e[\"region\"]>=0
+    if \"streets\" in e:
+        assert len(e[\"streets\"][\"of\"])==len(L[i][\"streets\"]); assert all(-1<=k<len(e[\"streets\"][\"names\"]) for k in e[\"streets\"][\"of\"])
+assert all(0<=r[\"index\"]<len(R) for r in n[\"rivers\"]) and all(0<=r[\"index\"]<len(RD) for r in n[\"roads\"]) and all(0<=r[\"index\"]<len(BR) for r in n[\"bridges\"])
+assert len(n[\"regions\"])>=1 and all(p[\"name\"] for p in n[\"peaks\"])
+w=json.load(open(d+\"world.json\"));n4=w[\"n\"]//4;m=zlib.decompress(open(d+\"layers/regions.u8.z\",\"rb\").read());assert len(m)==n4*n4 and max(m)<=len(n[\"regions\"])"'
+ok "names verb rewrites the same file gen made, and is refused on a missing world" 'cp w_dense/vectors/names.json nm_before.json && "$B" names w_dense >/dev/null && cmp -s nm_before.json w_dense/vectors/names.json && [ $(code names nowhere) = 92 ] && [ $(code names) = 80 ]'
 ok "dense has more settlements than sparse" 'python3 -c "
 import json
 def n(f):

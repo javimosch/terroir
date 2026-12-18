@@ -1,0 +1,727 @@
+// ---------- names: a deterministic naming pass over a finished world ----------
+// Everything here is derived from the files of a world (heights, lakes, rivers, roads, bridges, settlements, lots, candidates), so the same pass
+// also names a world made by an older terroir (`terroir names DIR`). Names are made up (syllables), never copied from a place.
+
+type NRiver struct {
+    order int
+    pts [][]float
+}
+
+type NRiverFile struct {
+    rivers []NRiver
+}
+
+type NRoad struct {
+    class string
+    pts [][]float
+}
+
+type NRoadFile struct {
+    roads []NRoad
+}
+
+func nm_root(seed, salt, k) (s) {
+    a := []string{"Zel", "Mir", "Os", "Kel", "Ber", "Var", "Hal", "Dor", "Wen", "Tal", "Rav", "Lun", "Gar", "Ost", "Vel", "Bran", "Kor", "Sil", "Man", "Fen", "Alt", "Eis", "Gru", "Hol", "Jar", "Kam", "Lor", "Nor", "Pol", "Ros", "Sev", "Tre", "Ul", "Vor", "Zar", "Bel"}
+    b := []string{"mont", "ich", "unde", "ova", "stein", "dorf", "ten", "vik", "grad", "heim", "burg", "wald", "mar", "ska", "ley", "ton", "brook", "cest", "au", "berg", "feld", "gen", "hof", "itz", "ow", "rin", "sk", "ted", "vo", "zen"}
+    h := nm_mix(k, salt, seed)
+    s = a[(h / 31) % len(a)] + b[(h / 1117) % len(b)]
+}
+
+// an integer hash with no short cycles over consecutive k (hash2 repeats within a few dozen steps of a stride)
+func nm_mix(k, salt, seed) (h) {
+    h = (k * 1103515245 + salt * 12345 + seed * 69069 + 12345) % 2147483647
+    if h < 0 { h = h + 2147483647 }
+    h = (h * 48271 + 11) % 2147483647
+    h = (h * 16807 + 7) % 2147483647
+    h = (h * 48271 + 3) % 2147483647
+}
+
+// a root not yet in `used`
+func nm_unique(seed, salt, used) (s) {
+    k := 0
+    s = nm_root(seed, salt, k)
+    for used[s] != 0 && k < 1600 {
+        k = k + 1
+        s = nm_root(seed, salt, k)
+    }
+    if used[s] != 0 { s = s + " " + str(k) }
+    used[s] = 1
+}
+
+// a settlement name that no earlier settlement has
+func unique_settle_name(seed, idx, list) (s) {
+    k := 0
+    s = nm_root(seed, 1, idx * 8 + k)
+    taken := true
+    for taken && k < 1600 {
+        taken = false
+        q := 0
+        for q < len(list) {
+            if list[q].name == s { taken = true }
+            q = q + 1
+        }
+        if taken {
+            k = k + 1
+            s = nm_root(seed, 1, idx * 8 + k)
+        }
+    }
+}
+
+func nm_json(items) (s) {
+    s = "["
+    q := 0
+    for q < len(items) {
+        if q > 0 { s = s + "," }
+        s = s + items[q]
+        q = q + 1
+    }
+    s = s + "]"
+}
+
+func nm_ptkey(p) (k) { k = str(int(p[0])) + "," + str(int(p[1])) }
+
+func nm_dist(ax, ay, bx, by) (d) {
+    d = sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by))
+}
+
+// the nearest settlement within maxd metres of a point: its index, or -1
+func nm_near(sl, x, y, maxd) (best) {
+    best = 0 - 1
+    bd := maxd
+    q := 0
+    for q < len(sl) {
+        dd := nm_dist(sl[q].x, sl[q].y, x, y)
+        if dd < bd {
+            bd = dd
+            best = q
+        }
+        q = q + 1
+    }
+}
+
+// rivers: order 3 and up are named; a polyline flowing on into a bigger one hands its name down, so one river keeps one name
+func nm_rivers(rv, seed) (names, roots) {
+    names = make([]string, len(rv))
+    roots = make([]string, len(rv))
+    endbest := make(map[string]int)
+    q := 0
+    for q < len(rv) {
+        ek := nm_ptkey(rv[q].pts[len(rv[q].pts) - 1])
+        cur := endbest[ek]
+        if cur == 0 || rv[cur - 1].order < rv[q].order || (rv[cur - 1].order == rv[q].order && len(rv[cur - 1].pts) < len(rv[q].pts)) { endbest[ek] = q + 1 }
+        q = q + 1
+    }
+    used := make(map[string]int)
+    ord := 3
+    for ord < 12 {
+        q = 0
+        for q < len(rv) {
+            if rv[q].order == ord {
+                up := endbest[nm_ptkey(rv[q].pts[0])]
+                if up > 0 && roots[up - 1] != "" {
+                    roots[q] = roots[up - 1]
+                    names[q] = names[up - 1]
+                } else {
+                    r := nm_unique(seed, 11, used)
+                    roots[q] = r
+                    names[q] = r + " River"
+                    if ord == 3 { names[q] = r + " Brook" }
+                }
+                // the name follows the river as it grows
+                if ord >= 4 && index(names[q], "Brook") >= 0 { names[q] = roots[q] + " River" }
+            }
+            q = q + 1
+        }
+        ord = ord + 1
+    }
+}
+
+// lakes: connected cells of the lake layer
+func nm_lakes(dir, n, cell, seed) (arr, count) {
+    arr = []string{}
+    count = 0
+    raw := zlib_decompress(read_file_bytes(dir + "/layers/lakes.u8.z"))
+    m := n * n
+    if len(raw) != m { return }
+    seen := alloc(m)
+    stack := alloc(m * 4)
+    used := make(map[string]int)
+    i := 0
+    for i < m {
+        if byte_at(raw, i) > 0 && peek_u8(seen, i) == 0 {
+            sp := 0
+            poke_i32(stack, 0, i)
+            sp = 1
+            poke_u8(seen, i, 1)
+            cnt := 0
+            sx := 0.0
+            sy := 0.0
+            for sp > 0 {
+                sp = sp - 1
+                c := peek_i32(stack, sp * 4)
+                cx := c % n
+                cy := c / n
+                cnt = cnt + 1
+                sx = sx + float(cx)
+                sy = sy + float(cy)
+                if cx > 0 && byte_at(raw, c - 1) > 0 && peek_u8(seen, c - 1) == 0 {
+                    poke_u8(seen, c - 1, 1)
+                    poke_i32(stack, sp * 4, c - 1)
+                    sp = sp + 1
+                }
+                if cx < n - 1 && byte_at(raw, c + 1) > 0 && peek_u8(seen, c + 1) == 0 {
+                    poke_u8(seen, c + 1, 1)
+                    poke_i32(stack, sp * 4, c + 1)
+                    sp = sp + 1
+                }
+                if cy > 0 && byte_at(raw, c - n) > 0 && peek_u8(seen, c - n) == 0 {
+                    poke_u8(seen, c - n, 1)
+                    poke_i32(stack, sp * 4, c - n)
+                    sp = sp + 1
+                }
+                if cy < n - 1 && byte_at(raw, c + n) > 0 && peek_u8(seen, c + n) == 0 {
+                    poke_u8(seen, c + n, 1)
+                    poke_i32(stack, sp * 4, c + n)
+                    sp = sp + 1
+                }
+            }
+            area := float(cnt) * cell * cell / 1000000.0
+            if area >= 0.05 {
+                lname := "Lake " + nm_unique(seed, 13, used)
+                arr = append(arr, "{\"name\":" + json(lname) + ",\"x\":" + fmt0((sx / float(cnt) + 0.5) * cell) + ",\"y\":" + fmt0((sy / float(cnt) + 0.5) * cell) + ",\"area_km2\":" + fnum(area) + "}")
+                count = count + 1
+            }
+        }
+        i = i + 1
+    }
+    free(seen)
+    free(stack)
+}
+
+// peaks: the highest ground within 1.5 km that stands 200 m or more over the ring 2 km around it, on the 128 m grid
+func nm_peaks(h, n, cell, sea, seed) (arr, px, py, pz, count) {
+    arr = []string{}
+    px = []float{}
+    py = []float{}
+    pz = []float{}
+    count = 0
+    n4 := n / 4
+    h4 := alloc(n4 * n4 * 4)
+    yy := 0
+    for yy < n4 {
+        xx := 0
+        for xx < n4 {
+            mx := 0.0 - 100000.0
+            dy := 0
+            for dy < 4 {
+                dx := 0
+                for dx < 4 {
+                    hv := peek_f32(h, ((yy * 4 + dy) * n + xx * 4 + dx) * 4)
+                    if hv > mx { mx = hv }
+                    dx = dx + 1
+                }
+                dy = dy + 1
+            }
+            poke_f32(h4, (yy * n4 + xx) * 4, mx)
+            xx = xx + 1
+        }
+        yy = yy + 1
+    }
+    cs := []float{1.0, 0.92388, 0.70711, 0.38268, 0.0, 0.0 - 0.38268, 0.0 - 0.70711, 0.0 - 0.92388, 0.0 - 1.0, 0.0 - 0.92388, 0.0 - 0.70711, 0.0 - 0.38268, 0.0, 0.38268, 0.70711, 0.92388}
+    sn := []float{0.0, 0.38268, 0.70711, 0.92388, 1.0, 0.92388, 0.70711, 0.38268, 0.0, 0.0 - 0.38268, 0.0 - 0.70711, 0.0 - 0.92388, 0.0 - 1.0, 0.0 - 0.92388, 0.0 - 0.70711, 0.0 - 0.38268}
+    cand := []int{}
+    candz := []float{}
+    cy4 := 16
+    for cy4 < n4 - 16 {
+        cx4 := 16
+        for cx4 < n4 - 16 {
+            v := peek_f32(h4, (cy4 * n4 + cx4) * 4)
+            if v > sea + 300.0 {
+                top := true
+                oy := 0 - 12
+                for oy <= 12 && top {
+                    ox := 0 - 12
+                    for ox <= 12 && top {
+                        if peek_f32(h4, ((cy4 + oy) * n4 + cx4 + ox) * 4) > v { top = false }
+                        ox = ox + 1
+                    }
+                    oy = oy + 1
+                }
+                if top {
+                    ring := 0.0
+                    a := 0
+                    for a < 16 {
+                        rx := cx4 + int(16.0 * cs[a])
+                        ry := cy4 + int(16.0 * sn[a])
+                        ring = ring + peek_f32(h4, (ry * n4 + rx) * 4)
+                        a = a + 1
+                    }
+                    if v - ring / 16.0 >= 200.0 {
+                        cand = append(cand, cy4 * n4 + cx4)
+                        candz = append(candz, v)
+                    }
+                }
+            }
+            cx4 = cx4 + 1
+        }
+        cy4 = cy4 + 1
+    }
+    // the highest first, at most 40, no two within 3 km
+    used := make(map[string]int)
+    taken := make([]int, len(cand))
+    pick := 0
+    for pick < 40 {
+        bi := 0 - 1
+        bz := 0.0 - 100000.0
+        q := 0
+        for q < len(cand) {
+            if taken[q] == 0 && candz[q] > bz {
+                bz = candz[q]
+                bi = q
+            }
+            q = q + 1
+        }
+        if bi < 0 { break }
+        taken[bi] = 1
+        x := (float(cand[bi] % n4) + 0.5) * cell * 4.0
+        y := (float(cand[bi] / n4) + 0.5) * cell * 4.0
+        near := false
+        q = 0
+        for q < len(px) {
+            if nm_dist(px[q], py[q], x, y) < 3000.0 { near = true }
+            q = q + 1
+        }
+        if !near {
+            r := nm_unique(seed, 17, used)
+            style := int(hash2(len(px), 5, seed + 631) * 3.0)
+            pname := "Mount " + r
+            if style == 1 { pname = r + "horn" }
+            if style == 2 { pname = r + "kopf" }
+            arr = append(arr, "{\"name\":" + json(pname) + ",\"x\":" + fmt0(x) + ",\"y\":" + fmt0(y) + ",\"z\":" + fmt0(bz) + "}")
+            px = append(px, x)
+            py = append(py, y)
+            pz = append(pz, bz)
+            count = count + 1
+            pick = pick + 1
+        }
+    }
+    free(h4)
+}
+
+func nm_letter(i) (s) {
+    l := []string{"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"}
+    if i < 0 { i = 0 }
+    if i > 25 { i = 25 }
+    s = l[i]
+}
+
+// the sector of a point: a letter for the column (west to east) and a number for the row (north to south), 10 km squares
+func nm_sector(x, y, size_m) (s) {
+    cols := int(size_m / 10000.0)
+    if cols < 1 { cols = 1 }
+    cw := size_m / float(cols)
+    cx := int(x / cw)
+    cr := int(y / cw)
+    if cx >= cols { cx = cols - 1 }
+    if cr >= cols { cr = cols - 1 }
+    s = nm_letter(cx) + str(cr + 1)
+}
+
+// a street name from a root and the length of the street
+func nm_street_word(len_m) (w) {
+    w = "Lane"
+    if len_m >= 150.0 { w = "Street" }
+    if len_m >= 400.0 { w = "Road" }
+}
+
+// streets of one settlement: segments on one straight line share a name
+func nm_streets(lot, sname, seed, salt) (avs, names, of) {
+    avs = []string{}
+    names = []string{}
+    of = []int{}
+    used := make(map[string]int)
+    used[sname] = 1
+    if lot.kind == "city" || lot.kind == "town" {
+        avs = append(avs, sname + " Avenue")
+        if len(lot.avenues) > 1 { avs = append(avs, nm_unique(seed, salt + 5, used) + " Avenue") }
+    }
+    lineof := make(map[string]int)
+    lens := []float{}
+    q := 0
+    keys := make([]int, len(lot.streets))
+    for q < len(lot.streets) {
+        sg := lot.streets[q]
+        dx := float(sg[2] - sg[0]) / 10.0
+        dy := float(sg[3] - sg[1]) / 10.0
+        sl := sqrt(dx * dx + dy * dy)
+        keys[q] = 0 - 1
+        if sl > 0.5 {
+            th := atan2deg(dy, dx)
+            if th >= 180.0 { th = th - 180.0 }
+            ti := int(th + 0.5)
+            if ti >= 180 { ti = 0 }
+            tr := float(ti) * 0.017453292519943295
+            off := (0.0 - float(sg[0]) / 10.0) * sin(tr) + float(sg[1]) / 10.0 * cos(tr)
+            key := str(ti) + ":" + str(int(floor(off + 0.5)))
+            id := lineof[key]
+            if id == 0 {
+                lens = append(lens, 0.0)
+                id = len(lens)
+                lineof[key] = id
+            }
+            lens[id - 1] = lens[id - 1] + sl
+            keys[q] = id - 1
+        }
+        q = q + 1
+    }
+    nline := make([]string, len(lens))
+    q = 0
+    for q < len(lens) {
+        nline[q] = nm_unique(seed, salt, used) + " " + nm_street_word(lens[q])
+        names = append(names, nline[q])
+        q = q + 1
+    }
+    q = 0
+    for q < len(keys) {
+        of = append(of, keys[q])
+        q = q + 1
+    }
+}
+
+func nm_ints(v) (s) {
+    s = "["
+    q := 0
+    for q < len(v) {
+        if q > 0 { s = s + "," }
+        s = s + str(v[q])
+        q = q + 1
+    }
+    s = s + "]"
+}
+
+func nm_strs(v) (s) {
+    s = "["
+    q := 0
+    for q < len(v) {
+        if q > 0 { s = s + "," }
+        s = s + json(v[q])
+        q = q + 1
+    }
+    s = s + "]"
+}
+
+// regions: the 128 m cells split between the city and the larger towns (nearest first), each named for what its ground is like
+func nm_regions(h, n, cell, sea, sl, seed, dir) (js, rid, count) {
+    n4 := n / 4
+    sites := []int{}
+    ci := 0
+    for ci < len(sl) {
+        if sl[ci].kind == "city" { sites = append(sites, ci) }
+        ci = ci + 1
+    }
+    // the towns, largest first, up to eight sites in all
+    done := make([]int, len(sl))
+    for len(sites) < 8 {
+        bi := 0 - 1
+        bp := 0 - 1
+        ti := 0
+        for ti < len(sl) {
+            if sl[ti].kind == "town" && done[ti] == 0 && sl[ti].pop > bp {
+                bp = sl[ti].pop
+                bi = ti
+            }
+            ti = ti + 1
+        }
+        if bi < 0 { break }
+        done[bi] = 1
+        sites = append(sites, bi)
+    }
+    rid = []int{}
+    js = []string{}
+    count = len(sites)
+    if count == 0 { return }
+    cells := n4 * n4
+    owner := alloc(cells)
+    sumh := make([]float, count)
+    sumh2 := make([]float, count)
+    cnt := make([]int, count)
+    seac := make([]int, count)
+    sx := make([]float, count)
+    sy := make([]float, count)
+    cy := 0
+    for cy < n4 {
+        cx := 0
+        for cx < n4 {
+            x := (float(cx) + 0.5) * cell * 4.0
+            y := (float(cy) + 0.5) * cell * 4.0
+            bk := 0
+            bd := 1000000000.0
+            k := 0
+            for k < count {
+                dd := nm_dist(sl[sites[k]].x, sl[sites[k]].y, x, y)
+                if dd < bd {
+                    bd = dd
+                    bk = k
+                }
+                k = k + 1
+            }
+            poke_u8(owner, cy * n4 + cx, bk + 1)
+            hv := peek_f32(h, ((cy * 4 + 2) * n + cx * 4 + 2) * 4)
+            cnt[bk] = cnt[bk] + 1
+            sumh[bk] = sumh[bk] + hv
+            sumh2[bk] = sumh2[bk] + hv * hv
+            sx[bk] = sx[bk] + x
+            sy[bk] = sy[bk] + y
+            if hv <= sea + 0.5 { seac[bk] = seac[bk] + 1 }
+            cx = cx + 1
+        }
+        cy = cy + 1
+    }
+    if write_file_bytes(dir + "/layers/regions.u8.z", zlib_compress(ptr_bytes(owner, cells), 6)) < 0 { die(91, "cannot write the regions layer") }
+    free(owner)
+    // the world's mean height, for the highlands / lowlands call
+    tot := 0.0
+    tc := 0
+    k2 := 0
+    for k2 < count {
+        tot = tot + sumh[k2]
+        tc = tc + cnt[k2]
+        k2 = k2 + 1
+    }
+    wmean := 0.0
+    if tc > 0 { wmean = tot / float(tc) }
+    used := make(map[string]int)
+    k3 := 0
+    for k3 < count {
+        c := float(cnt[k3])
+        if c < 1.0 { c = 1.0 }
+        mean := sumh[k3] / c
+        sd2 := sumh2[k3] / c - mean * mean
+        if sd2 < 0.0 { sd2 = 0.0 }
+        sd := sqrt(sd2)
+        kind := "plain"
+        word := "Plain"
+        if float(seac[k3]) / c > 0.2 {
+            kind = "coast"
+            word = "Coast"
+        } else if sd > 350.0 && mean > wmean {
+            kind = "highlands"
+            word = "Highlands"
+        } else if sd > 220.0 {
+            kind = "uplands"
+            word = "Uplands"
+        } else if sd > 90.0 {
+            kind = "foothills"
+            word = "Foothills"
+        } else if mean < wmean - 40.0 {
+            kind = "basin"
+            word = "Basin"
+        }
+        rname := nm_unique(seed, 19, used) + " " + word
+        js = append(js, "{\"id\":" + str(k3 + 1) + ",\"name\":" + json(rname) + ",\"kind\":" + json(kind) + ",\"x\":" + fmt0(sx[k3] / c) + ",\"y\":" + fmt0(sy[k3] / c) + ",\"area_km2\":" + fnum(c * cell * cell * 16.0 / 1000000.0) + ",\"mean_height_m\":" + fmt0(mean) + ",\"site\":" + json(sl[sites[k3]].name) + "}")
+        rid = append(rid, k3 + 1)
+        k3 = k3 + 1
+    }
+}
+
+func strip_q(v) (s) {
+    s = v
+    if len(s) >= 2 && substr(s, 0, 1) == "\"" && substr(s, len(s) - 1, len(s)) == "\"" { s = substr(s, 1, len(s) - 1) }
+}
+
+func build_names(dir, w, h) (summary) {
+    seed := w.seed
+    n := w.n
+    cell := w.cell_m
+    sl := parse(read_file(dir + "/vectors/settlements.json"), SettleList{}).settlements
+    rv := parse(read_file(dir + "/vectors/rivers.json"), NRiverFile{}).rivers
+    rd := parse(read_file(dir + "/vectors/roads.json"), NRoadFile{}).roads
+    br := parse(read_file(dir + "/vectors/bridges.json"), BridgeList{}).bridges
+    lf := parse(read_file(dir + "/vectors/lots.json"), LotFile{}).settlements
+    cjs := read_file(dir + "/candidates.json")
+    rraw := zlib_decompress(read_file_bytes(dir + "/layers/regions.u8.z"))
+    rnames, rroots := nm_rivers(rv, seed)
+    lakes, nlakes := nm_lakes(dir, n, cell, seed)
+    peaks, pkx, pky, pkz, npeaks := nm_peaks(h, n, cell, w.sea, seed)
+    regions, rids, nreg := nm_regions(h, n, cell, w.sea, sl, seed, dir)
+    _ = rids
+    rraw = zlib_decompress(read_file_bytes(dir + "/layers/regions.u8.z"))
+    // rivers
+    rjs := []string{}
+    q := 0
+    nrnamed := 0
+    for q < len(rv) {
+        if rnames[q] != "" {
+            rjs = append(rjs, "{\"index\":" + str(q) + ",\"name\":" + json(rnames[q]) + "}")
+            nrnamed = nrnamed + 1
+        }
+        q = q + 1
+    }
+    // roads: "A-B Road" from the settlements at the two ends; highways also get a reference
+    roadjs := []string{}
+    nh := 0
+    nm := 0
+    ns := 0
+    q = 0
+    for q < len(rd) {
+        np := len(rd[q].pts)
+        a := nm_near(sl, rd[q].pts[0][0], rd[q].pts[0][1], 700.0)
+        b := nm_near(sl, rd[q].pts[np - 1][0], rd[q].pts[np - 1][1], 700.0)
+        word := "Road"
+        ref := ""
+        if rd[q].class == "highway" {
+            nh = nh + 1
+            word = "Highway"
+            ref = "H" + str(nh)
+        } else if rd[q].class == "main" {
+            nm = nm + 1
+            ref = "R" + str(nm)
+        } else if rd[q].class == "secondary" {
+            ns = ns + 1
+            ref = "S" + str(ns)
+            word = "Country Road"
+        } else {
+            word = "Lane"
+        }
+        rname := ""
+        if a >= 0 && b >= 0 && a != b { rname = sl[a].name + "-" + sl[b].name + " " + word } else if a >= 0 && rd[q].class != "local" { rname = sl[a].name + " " + word }
+        if rname != "" || ref != "" { roadjs = append(roadjs, "{\"index\":" + str(q) + ",\"name\":" + json(rname) + ",\"ref\":" + json(ref) + ",\"class\":" + json(rd[q].class) + "}") }
+        q = q + 1
+    }
+    // bridges: named for the river they cross (the nearest named river vertex within 120 m)
+    brjs := []string{}
+    bnames := []string{}
+    bused := make(map[string]int)
+    q = 0
+    for q < len(br) {
+        bd := 120.0
+        bn := ""
+        rr := 0
+        for rr < len(rv) {
+            if rroots[rr] != "" {
+                pp := 0
+                for pp < len(rv[rr].pts) {
+                    dd := nm_dist(rv[rr].pts[pp][0], rv[rr].pts[pp][1], br[q].x, br[q].y)
+                    if dd < bd {
+                        bd = dd
+                        bn = rroots[rr] + " Bridge"
+                    }
+                    pp = pp + 1
+                }
+            }
+            rr = rr + 1
+        }
+        if bn != "" {
+            bused[bn] = bused[bn] + 1
+            if bused[bn] > 1 { bn = bn + " " + str(bused[bn]) }
+        }
+        bnames = append(bnames, bn)
+        if bn != "" { brjs = append(brjs, "{\"index\":" + str(q) + ",\"name\":" + json(bn) + "}") }
+        q = q + 1
+    }
+    // passes and airfields come from the candidates file
+    passjs := []string{}
+    lmjs := []string{}
+    pused := make(map[string]int)
+    cc := 0
+    for cc < 400 {
+        ty, e1 := json_get(cjs, ".chokepoints[" + str(cc) + "].type")
+        if len(e1) > 0 { break }
+        if strip_q(ty) == "pass" {
+            xs, e2 := json_get(cjs, ".chokepoints[" + str(cc) + "].x")
+            ys, e3 := json_get(cjs, ".chokepoints[" + str(cc) + "].y")
+            zs, e4 := json_get(cjs, ".chokepoints[" + str(cc) + "].z")
+            if len(e2) == 0 && len(e3) == 0 && len(e4) == 0 {
+                pname := nm_unique(seed, 23, pused) + " Pass"
+                passjs = append(passjs, "{\"name\":" + json(pname) + ",\"x\":" + strip_q(xs) + ",\"y\":" + strip_q(ys) + ",\"z\":" + strip_q(zs) + "}")
+                lmjs = append(lmjs, "{\"kind\":\"pass\",\"name\":" + json(pname) + ",\"x\":" + strip_q(xs) + ",\"y\":" + strip_q(ys) + "}")
+            }
+        }
+        cc = cc + 1
+    }
+    cc = 0
+    for cc < 40 {
+        xs, e2 := json_get(cjs, ".airfields[" + str(cc) + "].x")
+        ys, e3 := json_get(cjs, ".airfields[" + str(cc) + "].y")
+        if len(e2) > 0 || len(e3) > 0 { break }
+        near := nm_near(sl, parse_float(strip_q(xs)), parse_float(strip_q(ys)), 1000000.0)
+        aname := nm_unique(seed, 29, pused) + " Airfield"
+        if near >= 0 { aname = sl[near].name + " Airfield" }
+        lmjs = append(lmjs, "{\"kind\":\"airfield\",\"name\":" + json(aname) + ",\"x\":" + strip_q(xs) + ",\"y\":" + strip_q(ys) + "}")
+        cc = cc + 1
+    }
+    q = 0
+    for q < npeaks && q < 10 {
+        pn := parse(peaks[q], NamedPoint{})
+        lmjs = append(lmjs, "{\"kind\":\"peak\",\"name\":" + json(pn.name) + ",\"x\":" + fmt0(pn.x) + ",\"y\":" + fmt0(pn.y) + "}")
+        q = q + 1
+    }
+    q = 0
+    for q < nlakes {
+        ln := parse(lakes[q], NamedLake{})
+        if ln.area_km2 >= 0.5 { lmjs = append(lmjs, "{\"kind\":\"lake\",\"name\":" + json(ln.name) + ",\"x\":" + fmt0(ln.x) + ",\"y\":" + fmt0(ln.y) + "}") }
+        q = q + 1
+    }
+    q = 0
+    for q < len(br) {
+        if bnames[q] != "" && br[q].span >= 20.0 { lmjs = append(lmjs, "{\"kind\":\"bridge\",\"name\":" + json(bnames[q]) + ",\"x\":" + fmt0(br[q].x) + ",\"y\":" + fmt0(br[q].y) + "}") }
+        q = q + 1
+    }
+    // settlements: sector, region, quarters and street names (lots.json lists them in the same order as settlements.json)
+    setjs := []string{}
+    nstreets := 0
+    si := 0
+    octs := []string{"N", "NE", "E", "SE", "S", "SW", "W", "NW"}
+    for si < len(sl) {
+        sx := sl[si].x
+        sy := sl[si].y
+        reg := 0
+        if nreg > 0 {
+            n4 := n / 4
+            cx := int(sx / (cell * 4.0))
+            cy := int(sy / (cell * 4.0))
+            if cx >= n4 { cx = n4 - 1 }
+            if cy >= n4 { cy = n4 - 1 }
+            if len(rraw) == n4 * n4 { reg = byte_at(rraw, cy * n4 + cx) }
+        }
+        body := "{\"id\":\"s" + str(1000 + si) + "\",\"sector\":" + json(nm_sector(sx, sy, w.size_m)) + ",\"region\":" + str(reg)
+        if si < len(lf) {
+            avs, snames, sof := nm_streets(lf[si], sl[si].name, seed, 100 + si)
+            nstreets = nstreets + len(snames)
+            body = body + ",\"avenues\":" + nm_strs(avs) + ",\"streets\":{\"names\":" + nm_strs(snames) + ",\"of\":" + nm_ints(sof) + "}"
+        }
+        if sl[si].kind == "city" || sl[si].kind == "town" {
+            qused := make(map[string]int)
+            qused[sl[si].name] = 1
+            qs := []string{"Old Town"}
+            oi := 0
+            for oi < 8 {
+                qs = append(qs, nm_unique(seed, 300 + si, qused) + " Quarter")
+                oi = oi + 1
+            }
+            body = body + ",\"quarters\":" + nm_strs(qs) + ",\"quarter_rule\":\"quarters[0] within 0.25 * r of the centre; else quarters[1 + k], k the compass octant from N (0) clockwise in 45 degree steps\""
+        }
+        body = body + "}"
+        setjs = append(setjs, body)
+        si = si + 1
+    }
+    cols := int(w.size_m / 10000.0)
+    if cols < 1 { cols = 1 }
+    out := "{\"format\":\"terroir-names-0\",\"note\":\"made-up names, derived from the world's files; indexes refer to the arrays of the same name in vectors/*.json\",\"sector_grid\":{\"cols\":" + str(cols) + ",\"rows\":" + str(cols) + ",\"square_m\":" + fmt0(w.size_m / float(cols)) + ",\"label\":\"column letter (west to east) then row number (north to south)\"},\"regions_layer\":\"layers/regions.u8.z: the region id per 128 m cell, 0 none\""
+    out = out + ",\"regions\":" + nm_json(regions) + ",\"rivers\":" + nm_json(rjs) + ",\"lakes\":" + nm_json(lakes) + ",\"peaks\":" + nm_json(peaks) + ",\"passes\":" + nm_json(passjs) + ",\"roads\":" + nm_json(roadjs) + ",\"bridges\":" + nm_json(brjs) + ",\"landmarks\":" + nm_json(lmjs) + ",\"settlements\":" + nm_json(setjs) + "}"
+    if write_file(dir + "/vectors/names.json", out) < 0 { die(91, "cannot write names.json") }
+    summary = ("{\"names\":\"" + dir + "/vectors/names.json\",\"regions\":" + str(nreg) + ",\"rivers_named\":" + str(nrnamed) + ",\"lakes\":" + str(nlakes) + ",\"peaks\":" + str(npeaks) + ",\"passes\":" + str(len(passjs)) + ",\"roads\":" + str(len(roadjs)) + ",\"bridges\":" + str(len(brjs)) + ",\"landmarks\":" + str(len(lmjs)) + ",\"streets\":" + str(nstreets) + "}")
+}
+
+type NamedPoint struct {
+    name string
+    x float
+    y float
+}
+
+type NamedLake struct {
+    name string
+    x float
+    y float
+    area_km2 float
+}

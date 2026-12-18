@@ -24,7 +24,7 @@ ul.l{padding-left:20px}ul.l li{margin:6px 0}footer{margin:70px 0 36px;font-size:
 @media(max-width:760px){.two{grid-template-columns:1fr}header img{width:96px;height:96px}}
 </style></head><body><div class="w">
 <header><img src="icon.svg" alt="terroir: contour lines round a massif, a river, a road and a settlement"><div><h1>terroir</h1>
-<p class="lead">A whole strategy-game world from a seed, as data and not pictures: terrain, rivers, climate, forests, cities with streets and lots, roads and bridges. One lossless file of {{.d.pack_mb}} MB for 50 x 50 km, so any engine decides how to draw it.</p>
+<p class="lead">A whole strategy-game world from a seed, as data and not pictures: terrain, rivers, climate, forests, cities with named streets and lots, roads and bridges. One lossless file of {{.d.pack_mb}} MB for 50 x 50 km, so any engine decides how to draw it.</p>
 <a class="btn" href="https://github.com/javimosch/terroir/releases/latest">Download</a><a class="btn o" href="https://github.com/javimosch/terroir">GitHub</a></div></header>
 <p class="note"><strong>Early ({{.w.generator}}).</strong> MIT licence. Linux x86-64 only. The terrain is checked against real landscapes (below), the rest is plausible, not measured. One seed makes a world in about {{.d.gen_s}} seconds on 8 cores.</p>
 <img class="hero" src="img/hero.jpg" width="1100" height="1100" alt="A 50 km world seen from above: a massif with valleys, rivers, lakes, settlements and roads">
@@ -76,6 +76,7 @@ terroir guide                                               # every key, as JSON
 <div class="card"><h3>Terrain and water</h3><p>Heights at 32 m in 0.25 m steps, eroded by the rivers that drain them; rivers with Strahler order and width; lakes.</p></div>
 <div class="card"><h3>Climate and cover</h3><p>Temperature, rainfall with a rain shadow, twelve land-cover classes, conifer and broadleaf tree cover.</p></div>
 <div class="card"><h3>People</h3><p>City, towns, villages and hamlets by suitability; roads as least-cost routes; bridges; lots and streets.</p></div>
+<div class="card"><h3>Names</h3><p>Made-up names for settlements, every street and avenue, roads and highways, rivers, lakes, peaks, passes, regions, 10 km sectors and landmarks. Same seed, same names.</p></div>
 <div class="card"><h3>For a strategy game</h3><p>Nav flags per cell and candidate chokepoints, airfields, resources and start sites. terroir proposes; your game chooses.</p></div>
 </div>
 
