@@ -10,7 +10,7 @@ tools/view/terroir-view w --cam 44480,9500,700,180,-20 --shot look.png    # one 
 tools/view/terroir-view w --tour 30           # a 30 s loop at 3 km/s, prints the frame times as JSON
 ```
 
-Mouse looks, `W A S D` move, `Q`/`E` down and up, `Shift` x8, `Ctrl` x40, the wheel changes the base speed (20 to 6000 m/s), `N` names, `L` lots, `G` stay above the ground, `O` overview from 52 km, `H` help, `Esc` quits.
+Mouse looks, `W A S D` move, `Q`/`E` down and up, `Shift` x8, `Ctrl` x40, the wheel changes the base speed (20 to 6000 m/s), `N` names, `L` lots, `P` props, `G` stay above the ground, `O` overview from 52 km, `H` help, `Esc` quits.
 
 What it draws: terrain in 1 km chunks that get coarser with distance (32, 64, 128, 256, 512 and 1024 m between vertices) with skirts so neighbours never crack; land-cover colours with a fixed light from the north-west baked in;
 rivers (order 2 and up), roads and settlement ground baked into the colours; the lots within 800 m as boxes; names (settlements, peaks, lakes, and regions when you are high) that do not overlap, and street and avenue names when you are under 900 m and within 800 m of them.
@@ -19,6 +19,10 @@ Measured on this machine (an integrated GPU, 1280 x 720, 2026-12-18): a 30 s tou
 Not measured: other GPUs, a window larger than 1280 x 720.
 
 What it is not: a renderer. There is no water shading, no trees, no sky beyond a gradient, no fog, and the light is baked, so a ridge does not shade as you turn. Linux and X11 only; it links the system OpenGL, so it is not part of the release binary and is built from source.
+
+## Props
+A world folder may hold `props.json` and a folder of `.glb` files: `{"models":"props","places":[{"name":"tower","x":9158.0,"y":15700.0,"yaw":30}]}`, with `x`, `y` in map metres (x east, y south, like the lots) and `yaw` in degrees, turned the way the lots are. Each distinct file is loaded once (raylib's own glTF loader) and drawn within `--prop-range` metres (default 500); a lot with a prop on it (within 2 m) is drawn as its box beyond that range and as the prop inside it. A name with no file is skipped with a message. `P` toggles props. raylib's default drawing has no lights, normal maps or emissive, so glowing windows do not glow here: this is the cheap path. `--state` also reports `props` and `props_drawn`.
+Not measured: the cost of a whole city of heavy models on a GPU. A 224 k-triangle tower is too heavy to be a prop (see the lower-detail question).
 
 ## Tested with real input
 `tools/view/test.sh` builds the viewer, makes a small world and drives it on a private virtual display (Xvfb, so your screen is never touched): it renders a frame and checks it is not blank, then sends real X key, wheel and pointer events (python-xlib, XTEST) and reads the camera back through `--state FILE`.

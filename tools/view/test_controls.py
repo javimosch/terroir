@@ -120,7 +120,7 @@ try:
 
     # toggles
     base = wait_frames()
-    for name, sym, field in [("N names", XK.XK_n, "names"), ("L lots", XK.XK_l, "lots"), ("H help", XK.XK_h, "help"), ("G stay above ground", XK.XK_g, "stay_up")]:
+    for name, sym, field in [("N names", XK.XK_n, "names"), ("L lots", XK.XK_l, "lots"), ("P props", XK.XK_p, "props"), ("H help", XK.XK_h, "help"), ("G stay above ground", XK.XK_g, "stay_up")]:
         v0 = st()[field]; tap(sym); v1 = wait_frames(10)[field]; tap(sym); v2 = wait_frames(10)[field]
         check(name + " toggles and toggles back", v1 != v0 and v2 == v0, "%s -> %s -> %s" % (v0, v1, v2))
 
