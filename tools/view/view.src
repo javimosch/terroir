@@ -237,6 +237,10 @@ func line_rgb(w, pts, r, g, b, thick) {
 // the colour of every cell: land cover x a fixed hillshade (sun from the north-west), then rivers, roads and settlement ground over it
 func bake(w, lc, lake, sl, rivers, roads) {
     n := w.n
+    // the colour tables once: a table literal inside lc_r() was a fresh slice for every call, 3.7 GB for a 100 km world
+    tr := []int{28, 40, 240, 128, 150, 40, 74, 58, 128, 126, 196, 86}
+    tg := []int{70, 100, 244, 120, 160, 84, 116, 100, 150, 130, 176, 120}
+    tb := []int{110, 150, 248, 112, 100, 52, 56, 54, 78, 84, 124, 100}
     y := 0
     for y < n {
         x := 0
@@ -258,9 +262,9 @@ func bake(w, lc, lake, sl, rivers, roads) {
             h := hat(w, x, y)
             // a little altitude brightening
             f = f * (0.92 + clampf((h - w.sea) / 4000.0, 0.0, 0.2))
-            poke_u8(w.cbuf, i * 3, clampi(int(float(lc_r(c)) * f), 0, 255))
-            poke_u8(w.cbuf, i * 3 + 1, clampi(int(float(lc_g(c)) * f), 0, 255))
-            poke_u8(w.cbuf, i * 3 + 2, clampi(int(float(lc_b(c)) * f), 0, 255))
+            poke_u8(w.cbuf, i * 3, clampi(int(float(tr[clampi(c, 0, 11)]) * f), 0, 255))
+            poke_u8(w.cbuf, i * 3 + 1, clampi(int(float(tg[clampi(c, 0, 11)]) * f), 0, 255))
+            poke_u8(w.cbuf, i * 3 + 2, clampi(int(float(tb[clampi(c, 0, 11)]) * f), 0, 255))
             x = x + 1
         }
         y = y + 1
@@ -563,6 +567,9 @@ func build_lot_cell(w, ids, lotx, loty, lotw, lotd, lotr, lotf, lotp, skip) (mod
     nvert := count * 30
     vbuf := alloc(nvert * 12)
     cbuf := alloc(nvert * 4)
+    ltr := []int{205, 176, 232, 90, 120, 150, 190, 160, 245, 60}
+    ltg := []int{170, 118, 190, 112, 120, 150, 162, 130, 245, 172}
+    ltb := []int{120, 108, 60, 176, 132, 140, 100, 80, 245, 110}
     vi := 0
     k = 0
     for k < len(ids) {
@@ -576,9 +583,9 @@ func build_lot_cell(w, ids, lotx, loty, lotw, lotd, lotr, lotf, lotp, skip) (mod
         th := 0.0 - lotr[q] * 3.14159265 / 180.0
         c := cos(th)
         sn := sin(th)
-        cr := lot_colour_r(lotp[q])
-        cg := lot_colour_g(lotp[q])
-        cb := lot_colour_b(lotp[q])
+        cr := ltr[clampi(lotp[q], 0, 9)]
+        cg := ltg[clampi(lotp[q], 0, 9)]
+        cb := ltb[clampi(lotp[q], 0, 9)]
         // corners, counter-clockwise from above: x' = x c + z s, z' = -x s + z c
         ax := lotx[q] + (0.0 - hw) * c + (0.0 - hd) * sn
         az := loty[q] - (0.0 - hw) * sn + (0.0 - hd) * c
@@ -639,6 +646,14 @@ func build_lot_cell(w, ids, lotx, loty, lotw, lotd, lotr, lotf, lotp, skip) (mod
     mesh := Mesh{nvert, nvert / 3, vbuf, cbuf, 0, 0}
     UploadMesh(mesh, false)
     model = LoadModelFromMesh(mesh)
+}
+
+// TERROIR_VIEW_MEM=1 prints the resident memory at stages, to find what a big world costs
+func memline(tag) {
+    if len(env("TERROIR_VIEW_MEM")) == 0 { return }
+    t := read_file("/proc/self/status")
+    k := index(t, "VmRSS:")
+    if k >= 0 { eprintln("mem " + tag + ": " + trim(substr(t, k + 6, k + 24))) }
 }
 
 func lo2(a, b) (r) {
@@ -784,6 +799,7 @@ func main() {
         eprintln("cannot read the height layer")
         exit(3)
     }
+    memline("start")
     hb := alloc(m * 2)
     poke_bytes(hb, 0, raw)
     w.hbuf = alloc(m * 4)
@@ -794,6 +810,7 @@ func main() {
         k = k + 1
     }
     free(hb)
+    memline("heights")
     lc := zlib_decompress(read_file_bytes(dir + "/layers/landcover.u8.z"))
     lake := zlib_decompress(read_file_bytes(dir + "/layers/lakes.u8.z"))
     if len(lc) != m || len(lake) != m {
@@ -804,10 +821,13 @@ func main() {
     sl := parse(read_file(dir + "/vectors/settlements.json"), VPtList{}).settlements
     rivers := parse(read_file(dir + "/vectors/rivers.json"), VRiverFile{}).rivers
     roads := parse(read_file(dir + "/vectors/roads.json"), VRoadFile{}).roads
+    memline("parsed settlements, rivers, roads")
     bake(w, lc, lake, sl, rivers, roads)
+    memline("baked colours")
     nraw := read_file(dir + "/vectors/names.json")
     names := VNames{[]VPt{}, []VPt{}, []VPt{}, []VNSet{}}
     if len(nraw) > 0 { names = parse(nraw, VNames{}) }
+    memline("names")
     // lots as flat arrays: map x, y, width, depth, rotation, floors, programme
     lotx := []float{}
     loty := []float{}
@@ -839,6 +859,7 @@ func main() {
         }
     }
 
+    memline("lots")
     // street and avenue labels: one per name, at the middle of its longest segment (map metres)
     stn := []string{}
     stx := []float{}
@@ -904,6 +925,7 @@ func main() {
         }
     }
 
+    memline("labels")
     InitWindow(wx, wy, "terroir-view")
     font := GetFontDefault()
     SetTargetFPS(120)
@@ -1049,6 +1071,7 @@ func main() {
     stand_range := 4000.0
     show_props := true
     pdrawn := 0
+    memline("before the loop")
     speed := 400.0
     show_names := true
     show_lots := true
@@ -1370,6 +1393,7 @@ func main() {
         if dt > worst && frame > 5 { worst = dt }
         if frame > 5 { sum_dt = sum_dt + dt }
         frame = frame + 1
+        if frame % 120 == 0 { memline("frame " + str(frame) + " chunks " + str(built) + " cells " + str(len(cmodels))) }
     }
     if shot != "" { TakeScreenshot(shot) }
     CloseWindow()
