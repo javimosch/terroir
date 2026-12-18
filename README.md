@@ -8,6 +8,9 @@ Worlds for RTS games, from the simulation's point of view. A seeded 50 x 50 km l
 
 ![Highlands, 50 km](docs/highlands-50km.jpg)
 
+## Look at it in 3D
+`tools/view/build.sh` builds `terroir-view`, a quick fly-over of a whole world (chunked terrain with distance levels, names, lots): see [tools/view/README.md](tools/view/README.md). Linux and X11, built from source; it is a viewer and not a renderer.
+
 ## Install
 
 ```sh

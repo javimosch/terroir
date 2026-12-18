@@ -6,3 +6,6 @@ spike/enc.err
 *.mfl
 tools/bin/
 tools/fits/pending/
+tools/view/terroir-view
+tools/view/view.mfl
+tools/view/vendor/

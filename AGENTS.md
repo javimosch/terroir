@@ -17,6 +17,9 @@ terroir: world generation for RTS games as simulation data. machin (MFL), one st
 ```
 Always set `TERROIR_TELEMETRY=0` when testing.
 
+## Viewer
+`tools/view/view.src` is the fly-over viewer (machin + raylib FFI, `tools/view/build.sh`). Verify it with `terroir-view W --cam ... --shot FILE.png` (writes the PNG into the working directory) and `--tour 30` for frame times; it needs `DISPLAY=:0`. It is not part of `build.sh` or the release binary.
+
 ## Release
 `NOTES="..." ./release.sh` (tests, static build, push, GitHub release with the binary and its sha256). The Pages site is `docs/`: `tools/site.sh` regenerates it from real output (needs the `terroir` binary, `tools/build.sh site`, ffmpeg and jq). MIT, single public repo `javimosch/terroir`.
 

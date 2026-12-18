@@ -1,0 +1,873 @@
+// terroir-view: a quick 3D fly-over of a terroir world. Reads the world folder directly (heights, land cover, rivers, roads, settlements, lots, names),
+// bakes the colours once, and draws chunked terrain meshes with distance levels, so the whole 50 km can be flown at speed.
+// It is a viewer, not a renderer: flat baked light, no trees, no water shading. See README.md in this folder.
+
+extern "raylib" {
+    header "raylib.h"
+    link "raylib" link "GL" link "m" link "pthread" link "dl" link "rt" link "X11"
+    cstruct Color { r u8 g u8 b u8 a u8 }
+    cstruct Vector2 { x f32 y f32 }
+    cstruct Vector3 { x f32 y f32 z f32 }
+    cstruct Camera3D { position Vector3 target Vector3 up Vector3 fovy f32 projection i32 }
+    cstruct Model {}
+    cstruct Mesh { vertexCount i32 triangleCount i32 vertices ptr colors ptr vaoId u32 vboId ptr }
+    cstruct Matrix { m0 f32 m4 f32 m8 f32 m12 f32 m1 f32 m5 f32 m9 f32 m13 f32 m2 f32 m6 f32 m10 f32 m14 f32 m3 f32 m7 f32 m11 f32 m15 f32 }
+    fn InitWindow(i32, i32, string)
+    fn SetTargetFPS(i32)
+    fn WindowShouldClose() bool
+    fn DisableCursor()
+    fn EnableCursor()
+    fn BeginDrawing()
+    fn EndDrawing()
+    fn ClearBackground(Color)
+    fn DrawRectangleGradientV(i32, i32, i32, i32, Color, Color)
+    fn DrawRectangle(i32, i32, i32, i32, Color)
+    fn BeginMode3D(Camera3D)
+    fn EndMode3D()
+    fn DrawCube(Vector3, f32, f32, f32, Color)
+    fn DrawModel(Model, Vector3, f32, Color)
+    fn UnloadModel(Model)
+    fn DrawText(string, i32, i32, i32, Color)
+    fn MeasureText(string, i32) i32
+    fn IsKeyDown(i32) bool
+    fn IsKeyPressed(i32) bool
+    fn GetMouseDelta() Vector2
+    fn GetMouseWheelMove() f32
+    fn GetFrameTime() float
+    fn GetFPS() i32
+    fn GetTime() float
+    fn GetScreenWidth() i32
+    fn GetScreenHeight() i32
+    fn GetWorldToScreen(Vector3, Camera3D) Vector2
+    fn TakeScreenshot(string)
+    fn UploadMesh(Mesh*, bool)
+    fn LoadModelFromMesh(Mesh) Model
+    fn CloseWindow()
+}
+
+extern "rlgl" {
+    fn rlDisableBackfaceCulling()
+    fn rlPushMatrix()
+    fn rlPopMatrix()
+    fn rlTranslatef(f32, f32, f32)
+    fn rlRotatef(f32, f32, f32, f32)
+    fn rlSetMatrixProjection(Matrix)
+}
+
+type VPt struct {
+    name string
+    x float
+    y float
+    z float
+    kind string
+    pop int
+    r float
+}
+
+type VPtList struct {
+    settlements []VPt
+}
+
+type VNames struct {
+    peaks []VPt
+    regions []VPt
+    lakes []VPt
+}
+
+type VRiver struct {
+    order int
+    pts [][]float
+}
+
+type VRiverFile struct {
+    rivers []VRiver
+}
+
+type VRoad struct {
+    class string
+    pts [][]float
+}
+
+type VRoadFile struct {
+    roads []VRoad
+}
+
+type VLotSet struct {
+    kind string
+    lots [][]int
+}
+
+type VLotFile struct {
+    settlements []VLotSet
+}
+
+// the loaded world: raw buffers (pointers are ints) and scalars
+type VW struct {
+    n int
+    cell float
+    size float
+    sea float
+    hbuf int
+    cbuf int
+    cw int
+    nchunks int
+}
+
+func v3(x, y, z) (v) { v = Vector3{x, y, z} }
+func col(r, g, b) (c) { c = Color{r, g, b, 255} }
+func colt(r, g, b, a) (c) { c = Color{r, g, b, a} }
+func clampi(v, lo, hi) (r) {
+    r = v
+    if r < lo { r = lo }
+    if r > hi { r = hi }
+}
+func clampf(v, lo, hi) (r) {
+    r = v
+    if r < lo { r = lo }
+    if r > hi { r = hi }
+}
+func absf(v) (r) {
+    r = v
+    if r < 0.0 { r = 0.0 - v }
+}
+func jf(js, path) (v) {
+    s, e := json_get(js, path)
+    v = 0.0
+    if len(e) == 0 { v = parse_float(s) }
+}
+
+func hat(w, x, y) (h) {
+    xi := clampi(x, 0, w.n - 1)
+    yi := clampi(y, 0, w.n - 1)
+    h = peek_f32(w.hbuf, (yi * w.n + xi) * 4)
+}
+
+// the height of the ground under a map position (bilinear between cell centres)
+func ground_at(w, x, y) (h) {
+    fx := x / w.cell - 0.5
+    fy := y / w.cell - 0.5
+    ix := int(floor(fx))
+    iy := int(floor(fy))
+    tx := fx - float(ix)
+    ty := fy - float(iy)
+    a := hat(w, ix, iy) * (1.0 - tx) + hat(w, ix + 1, iy) * tx
+    b := hat(w, ix, iy + 1) * (1.0 - tx) + hat(w, ix + 1, iy + 1) * tx
+    h = a * (1.0 - ty) + b * ty
+}
+
+func lc_r(c) (v) {
+    t := []int{28, 40, 240, 128, 150, 40, 74, 58, 128, 126, 196, 86}
+    v = t[clampi(c, 0, 11)]
+}
+func lc_g(c) (v) {
+    t := []int{70, 100, 244, 120, 160, 84, 116, 100, 150, 130, 176, 120}
+    v = t[clampi(c, 0, 11)]
+}
+func lc_b(c) (v) {
+    t := []int{110, 150, 248, 112, 100, 52, 56, 54, 78, 84, 124, 100}
+    v = t[clampi(c, 0, 11)]
+}
+
+func put_rgb(w, x, y, r, g, b) {
+    if x >= 0 && y >= 0 && x < w.n && y < w.n {
+        o := (y * w.n + x) * 3
+        poke_u8(w.cbuf, o, r)
+        poke_u8(w.cbuf, o + 1, g)
+        poke_u8(w.cbuf, o + 2, b)
+    }
+}
+
+func line_rgb(w, pts, r, g, b, thick) {
+    k := 0
+    for k + 1 < len(pts) {
+        x0 := pts[k][0] / w.cell
+        y0 := pts[k][1] / w.cell
+        dx := pts[k + 1][0] / w.cell - x0
+        dy := pts[k + 1][1] / w.cell - y0
+        steps := int(sqrt(dx * dx + dy * dy) * 2.0) + 1
+        s := 0
+        for s <= steps {
+            t := float(s) / float(steps)
+            cx := int(x0 + dx * t)
+            cy := int(y0 + dy * t)
+            put_rgb(w, cx, cy, r, g, b)
+            if thick > 0 {
+                put_rgb(w, cx + 1, cy, r, g, b)
+                put_rgb(w, cx, cy + 1, r, g, b)
+            }
+            s = s + 1
+        }
+        k = k + 1
+    }
+}
+
+// the colour of every cell: land cover x a fixed hillshade (sun from the north-west), then rivers, roads and settlement ground over it
+func bake(w, lc, lake, sl, rivers, roads) {
+    n := w.n
+    y := 0
+    for y < n {
+        x := 0
+        for x < n {
+            i := y * n + x
+            c := byte_at(lc, i)
+            if byte_at(lake, i) > 0 && c != 0 { c = 1 }
+            hl := hat(w, x - 1, y)
+            hr := hat(w, x + 1, y)
+            hu := hat(w, x, y - 1)
+            hd := hat(w, x, y + 1)
+            nx := (hl - hr) / (2.0 * w.cell)
+            nz := (hu - hd) / (2.0 * w.cell)
+            ln := sqrt(nx * nx + 1.0 + nz * nz)
+            // light from the north-west and above
+            dot := (nx * (0.0 - 0.45) + 1.0 * 0.78 + nz * (0.0 - 0.45)) / ln
+            f := clampf(0.42 + 0.78 * dot, 0.3, 1.25)
+            if c <= 1 { f = 1.0 }
+            h := hat(w, x, y)
+            // a little altitude brightening
+            f = f * (0.92 + clampf((h - w.sea) / 4000.0, 0.0, 0.2))
+            poke_u8(w.cbuf, i * 3, clampi(int(float(lc_r(c)) * f), 0, 255))
+            poke_u8(w.cbuf, i * 3 + 1, clampi(int(float(lc_g(c)) * f), 0, 255))
+            poke_u8(w.cbuf, i * 3 + 2, clampi(int(float(lc_b(c)) * f), 0, 255))
+            x = x + 1
+        }
+        y = y + 1
+    }
+    // soften the cell edges of the land cover: one separable [1 2 1] pass, so the near ground does not read as blocks
+    tmp := alloc(n * n * 3)
+    pass := 0
+    for pass < 2 {
+        yb := 0
+        for yb < n {
+            xb := 0
+            for xb < n {
+                ch := 0
+                for ch < 3 {
+                    ia := 0
+                    ib := 0
+                    ic := 0
+                    if pass == 0 {
+                        ia = (yb * n + clampi(xb - 1, 0, n - 1)) * 3 + ch
+                        ib = (yb * n + xb) * 3 + ch
+                        ic = (yb * n + clampi(xb + 1, 0, n - 1)) * 3 + ch
+                        poke_u8(tmp, ib, (peek_u8(w.cbuf, ia) + 2 * peek_u8(w.cbuf, ib) + peek_u8(w.cbuf, ic)) / 4)
+                    } else {
+                        ia = (clampi(yb - 1, 0, n - 1) * n + xb) * 3 + ch
+                        ib = (yb * n + xb) * 3 + ch
+                        ic = (clampi(yb + 1, 0, n - 1) * n + xb) * 3 + ch
+                        poke_u8(w.cbuf, ib, (peek_u8(tmp, ia) + 2 * peek_u8(tmp, ib) + peek_u8(tmp, ic)) / 4)
+                    }
+                    ch = ch + 1
+                }
+                xb = xb + 1
+            }
+            yb = yb + 1
+        }
+        pass = pass + 1
+    }
+    free(tmp)
+    // settlement ground
+    q := 0
+    for q < len(sl) {
+        rr := sl[q].r * 0.85
+        if sl[q].kind == "hamlet" { rr = sl[q].r * 0.6 }
+        x0 := int((sl[q].x - rr) / w.cell)
+        x1 := int((sl[q].x + rr) / w.cell)
+        y0 := int((sl[q].y - rr) / w.cell)
+        y1 := int((sl[q].y + rr) / w.cell)
+        yy := y0
+        for yy <= y1 {
+            xx := x0
+            for xx <= x1 {
+                dx := (float(xx) + 0.5) * w.cell - sl[q].x
+                dy := (float(yy) + 0.5) * w.cell - sl[q].y
+                if sqrt(dx * dx + dy * dy) < rr && xx >= 0 && yy >= 0 && xx < n && yy < n {
+                    o := (yy * n + xx) * 3
+                    poke_u8(w.cbuf, o, (peek_u8(w.cbuf, o) * 2 + 170) / 3)
+                    poke_u8(w.cbuf, o + 1, (peek_u8(w.cbuf, o + 1) * 2 + 158) / 3)
+                    poke_u8(w.cbuf, o + 2, (peek_u8(w.cbuf, o + 2) * 2 + 140) / 3)
+                }
+                xx = xx + 1
+            }
+            yy = yy + 1
+        }
+        q = q + 1
+    }
+    q = 0
+    for q < len(rivers) {
+        if rivers[q].order >= 2 { line_rgb(w, rivers[q].pts, 58, 118, 190, 0) }
+        if rivers[q].order >= 4 { line_rgb(w, rivers[q].pts, 52, 108, 182, 1) }
+        q = q + 1
+    }
+    q = 0
+    for q < len(roads) {
+        if roads[q].class == "highway" { line_rgb(w, roads[q].pts, 226, 150, 70, 1) } else if roads[q].class == "main" { line_rgb(w, roads[q].pts, 214, 188, 120, 0) } else { line_rgb(w, roads[q].pts, 188, 170, 130, 0) }
+        q = q + 1
+    }
+}
+
+// the colour of a vertex at (ix, iy): the mean of the s x s block around it
+func vcolor(w, ix, iy, s) (r, g, b) {
+    h := s / 2
+    sr := 0
+    sg := 0
+    sb := 0
+    cnt := 0
+    dy := 0 - h
+    for dy <= h {
+        dx := 0 - h
+        for dx <= h {
+            xx := clampi(ix + dx, 0, w.n - 1)
+            yy := clampi(iy + dy, 0, w.n - 1)
+            o := (yy * w.n + xx) * 3
+            sr = sr + peek_u8(w.cbuf, o)
+            sg = sg + peek_u8(w.cbuf, o + 1)
+            sb = sb + peek_u8(w.cbuf, o + 2)
+            cnt = cnt + 1
+            dx = dx + 1
+        }
+        dy = dy + 1
+    }
+    r = sr / cnt
+    g = sg / cnt
+    b = sb / cnt
+}
+
+func put_vert(vbuf, cbuf, vi, x, y, z, r, g, b) {
+    poke_f32(vbuf, vi * 12, x)
+    poke_f32(vbuf, vi * 12 + 4, y)
+    poke_f32(vbuf, vi * 12 + 8, z)
+    poke_u8(cbuf, vi * 4, r)
+    poke_u8(cbuf, vi * 4 + 1, g)
+    poke_u8(cbuf, vi * 4 + 2, b)
+    poke_u8(cbuf, vi * 4 + 3, 255)
+}
+
+// one chunk of 32 x 32 cells at a step of s cells, with a skirt round the edge so that neighbours of another level leave no crack
+func build_chunk(w, cx, cy, s) (model) {
+    nv := 32 / s + 1
+    ntri := (nv - 1) * (nv - 1) * 2 + 4 * (nv - 1) * 2
+    nvert := ntri * 3
+    vbuf := alloc(nvert * 12)
+    cbuf := alloc(nvert * 4)
+    gx := alloc(nv * nv * 4)
+    gy := alloc(nv * nv * 4)
+    gz := alloc(nv * nv * 4)
+    gc := alloc(nv * nv * 3)
+    j := 0
+    for j < nv {
+        i := 0
+        for i < nv {
+            ix := clampi(cx * 32 + i * s, 0, w.n - 1)
+            iy := clampi(cy * 32 + j * s, 0, w.n - 1)
+            poke_f32(gx, (j * nv + i) * 4, (float(ix) + 0.5) * w.cell)
+            poke_f32(gy, (j * nv + i) * 4, hat(w, ix, iy))
+            poke_f32(gz, (j * nv + i) * 4, (float(iy) + 0.5) * w.cell)
+            r, g, b := vcolor(w, ix, iy, s)
+            poke_u8(gc, (j * nv + i) * 3, r)
+            poke_u8(gc, (j * nv + i) * 3 + 1, g)
+            poke_u8(gc, (j * nv + i) * 3 + 2, b)
+            i = i + 1
+        }
+        j = j + 1
+    }
+    drop := 24.0 + 14.0 * float(s)
+    vi := 0
+    j = 0
+    for j < nv - 1 {
+        i := 0
+        for i < nv - 1 {
+            a := j * nv + i
+            b := j * nv + i + 1
+            c := (j + 1) * nv + i
+            d := (j + 1) * nv + i + 1
+            vi = put_tri(vbuf, cbuf, vi, gx, gy, gz, gc, a, c, b)
+            vi = put_tri(vbuf, cbuf, vi, gx, gy, gz, gc, b, c, d)
+            i = i + 1
+        }
+        j = j + 1
+    }
+    // skirts: a quad hanging down from each edge segment
+    side := 0
+    for side < 4 {
+        k := 0
+        for k < nv - 1 {
+            ia := 0
+            ib := 0
+            if side == 0 {
+                ia = k
+                ib = k + 1
+            } else if side == 1 {
+                ia = (nv - 1) * nv + k
+                ib = (nv - 1) * nv + k + 1
+            } else if side == 2 {
+                ia = k * nv
+                ib = (k + 1) * nv
+            } else {
+                ia = k * nv + nv - 1
+                ib = (k + 1) * nv + nv - 1
+            }
+            vi = put_skirt(vbuf, cbuf, vi, gx, gy, gz, gc, ia, ib, drop)
+            k = k + 1
+        }
+        side = side + 1
+    }
+    mesh := Mesh{nvert, ntri, vbuf, cbuf, 0, 0}
+    UploadMesh(mesh, false)
+    model = LoadModelFromMesh(mesh)
+    free(gx)
+    free(gy)
+    free(gz)
+    free(gc)
+}
+
+func put_tri(vbuf, cbuf, vi, gx, gy, gz, gc, a, b, c) (nv) {
+    put_vert(vbuf, cbuf, vi, peek_f32(gx, a * 4), peek_f32(gy, a * 4), peek_f32(gz, a * 4), peek_u8(gc, a * 3), peek_u8(gc, a * 3 + 1), peek_u8(gc, a * 3 + 2))
+    put_vert(vbuf, cbuf, vi + 1, peek_f32(gx, b * 4), peek_f32(gy, b * 4), peek_f32(gz, b * 4), peek_u8(gc, b * 3), peek_u8(gc, b * 3 + 1), peek_u8(gc, b * 3 + 2))
+    put_vert(vbuf, cbuf, vi + 2, peek_f32(gx, c * 4), peek_f32(gy, c * 4), peek_f32(gz, c * 4), peek_u8(gc, c * 3), peek_u8(gc, c * 3 + 1), peek_u8(gc, c * 3 + 2))
+    nv = vi + 3
+}
+
+func put_skirt(vbuf, cbuf, vi, gx, gy, gz, gc, a, b, drop) (nv) {
+    ax := peek_f32(gx, a * 4)
+    ay := peek_f32(gy, a * 4)
+    az := peek_f32(gz, a * 4)
+    bx := peek_f32(gx, b * 4)
+    by := peek_f32(gy, b * 4)
+    bz := peek_f32(gz, b * 4)
+    ar := peek_u8(gc, a * 3)
+    ag := peek_u8(gc, a * 3 + 1)
+    ab := peek_u8(gc, a * 3 + 2)
+    br := peek_u8(gc, b * 3)
+    bg := peek_u8(gc, b * 3 + 1)
+    bb := peek_u8(gc, b * 3 + 2)
+    put_vert(vbuf, cbuf, vi, ax, ay, az, ar, ag, ab)
+    put_vert(vbuf, cbuf, vi + 1, ax, ay - drop, az, ar, ag, ab)
+    put_vert(vbuf, cbuf, vi + 2, bx, by, bz, br, bg, bb)
+    put_vert(vbuf, cbuf, vi + 3, bx, by, bz, br, bg, bb)
+    put_vert(vbuf, cbuf, vi + 4, ax, ay - drop, az, ar, ag, ab)
+    put_vert(vbuf, cbuf, vi + 5, bx, by - drop, bz, br, bg, bb)
+    nv = vi + 6
+}
+
+// the level (cells per vertex) a chunk wants at a distance in metres
+func want_step(d) (s) {
+    s = 32
+    if d < 32000.0 { s = 16 }
+    if d < 17000.0 { s = 8 }
+    if d < 9000.0 { s = 4 }
+    if d < 4500.0 { s = 2 }
+    if d < 2200.0 { s = 1 }
+}
+
+func build_proj(aspect, far) (pm) {
+    fov := 66.0 * 3.14159265 / 180.0
+    f := 1.0 / tan(fov * 0.5)
+    near := 4.0
+    m10 := 0.0 - (far + near) / (far - near)
+    m14 := 0.0 - (2.0 * far * near) / (far - near)
+    pm = Matrix{f / aspect, 0.0, 0.0, 0.0, 0.0, f, 0.0, 0.0, 0.0, 0.0, m10, m14, 0.0, 0.0, 0.0 - 1.0, 0.0}
+}
+
+func lot_colour_r(p) (v) {
+    t := []int{205, 176, 232, 90, 120, 150, 190, 160, 245, 60}
+    v = t[clampi(p, 0, 9)]
+}
+func lot_colour_g(p) (v) {
+    t := []int{170, 118, 190, 112, 120, 150, 162, 130, 245, 172}
+    v = t[clampi(p, 0, 9)]
+}
+func lot_colour_b(p) (v) {
+    t := []int{120, 108, 60, 176, 132, 140, 100, 80, 245, 110}
+    v = t[clampi(p, 0, 9)]
+}
+
+func label(cam, occ, px, py, pz, text, size, r, g, b, maxd, camx, camy, camz, fwx, fwy, fwz) {
+    dx := px - camx
+    dy := py - camy
+    dz := pz - camz
+    d := sqrt(dx * dx + dy * dy + dz * dz)
+    if d < maxd && d > 1.0 && (dx * fwx + dy * fwy + dz * fwz) / d > 0.3 {
+        sp := GetWorldToScreen(v3(px, py, pz), cam)
+        sx := int(sp.x)
+        sy := int(sp.y)
+        if sx > 0 && sy > 0 && sx < GetScreenWidth() && sy < GetScreenHeight() {
+            tw := MeasureText(text, size)
+            x0 := sx - tw / 2
+            free_spot := true
+            cnt := peek_i32(occ, 0)
+            q := 0
+            for q < cnt {
+                ox := peek_i32(occ, 4 + q * 16)
+                oy := peek_i32(occ, 8 + q * 16)
+                ow := peek_i32(occ, 12 + q * 16)
+                oh := peek_i32(occ, 16 + q * 16)
+                if x0 < ox + ow && x0 + tw > ox && sy < oy + oh && sy + size > oy { free_spot = false }
+                q = q + 1
+            }
+            if free_spot && cnt < 400 {
+                poke_i32(occ, 4 + cnt * 16, x0)
+                poke_i32(occ, 8 + cnt * 16, sy)
+                poke_i32(occ, 12 + cnt * 16, tw)
+                poke_i32(occ, 16 + cnt * 16, size)
+                poke_i32(occ, 0, cnt + 1)
+                DrawText(text, x0 + 1, sy + 1, size, colt(0, 0, 0, 200))
+                DrawText(text, x0, sy, size, col(r, g, b))
+            }
+        }
+    }
+}
+
+func main() {
+    a := args()
+    if len(a) < 2 || a[1] == "--help" || a[1] == "-h" {
+        println("usage: terroir-view WORLD_DIR [--size WxH] [--cam X,Y,ALT,YAW,PITCH] [--shot FILE] [--tour SECONDS]")
+        println("  WORLD_DIR is a folder made by `terroir gen`. Mouse looks, W A S D move, Q E down/up, Shift x8, Ctrl x40, wheel changes the base speed,")
+        println("  N names, L lots, H help, G stay above the ground, O overview, Esc quits. --shot renders one frame to a PNG and exits; --tour flies a loop and prints the frame times.")
+        return
+    }
+    dir := a[1]
+    shot := ""
+    tour := 0.0
+    wx := 1280
+    wy := 720
+    camset := false
+    cam_x := 0.0
+    cam_y := 0.0
+    cam_a := 0.0
+    cam_yaw := 0.0
+    cam_pitch := 0.0
+    i := 2
+    for i < len(a) {
+        if a[i] == "--shot" && i + 1 < len(a) {
+            shot = a[i + 1]
+            i = i + 1
+        } else if a[i] == "--tour" && i + 1 < len(a) {
+            tour = parse_float(a[i + 1])
+            i = i + 1
+        } else if a[i] == "--size" && i + 1 < len(a) {
+            p := index(a[i + 1], "x")
+            if p > 0 {
+                wx = parse_int(substr(a[i + 1], 0, p))
+                wy = parse_int(substr(a[i + 1], p + 1, len(a[i + 1])))
+            }
+            i = i + 1
+        } else if a[i] == "--cam" && i + 1 < len(a) {
+            parts := split(a[i + 1], ",")
+            if len(parts) == 5 {
+                cam_x = parse_float(parts[0])
+                cam_y = parse_float(parts[1])
+                cam_a = parse_float(parts[2])
+                cam_yaw = parse_float(parts[3])
+                cam_pitch = parse_float(parts[4])
+                camset = true
+            }
+            i = i + 1
+        } else {
+            eprintln("unknown argument " + a[i])
+            exit(2)
+        }
+        i = i + 1
+    }
+    wj := read_file(dir + "/world.json")
+    if len(wj) == 0 {
+        eprintln("no world.json in " + dir)
+        exit(3)
+    }
+    w := VW{int(jf(wj, ".n")), jf(wj, ".cell_m"), jf(wj, ".size_m"), jf(wj, ".sea"), 0, 0, 0, 0}
+    hmin := jf(wj, ".h_min")
+    hmax := jf(wj, ".h_max")
+    m := w.n * w.n
+    raw := zlib_decompress(read_file_bytes(dir + "/layers/height.u16.z"))
+    if len(raw) != m * 2 {
+        eprintln("cannot read the height layer")
+        exit(3)
+    }
+    hb := alloc(m * 2)
+    poke_bytes(hb, 0, raw)
+    w.hbuf = alloc(m * 4)
+    sc := (hmax - hmin) / 65535.0
+    k := 0
+    for k < m {
+        poke_f32(w.hbuf, k * 4, hmin + float(peek_u16(hb, k * 2)) * sc)
+        k = k + 1
+    }
+    free(hb)
+    lc := zlib_decompress(read_file_bytes(dir + "/layers/landcover.u8.z"))
+    lake := zlib_decompress(read_file_bytes(dir + "/layers/lakes.u8.z"))
+    if len(lc) != m || len(lake) != m {
+        eprintln("cannot read the land cover or lake layer")
+        exit(3)
+    }
+    w.cbuf = alloc(m * 3)
+    sl := parse(read_file(dir + "/vectors/settlements.json"), VPtList{}).settlements
+    rivers := parse(read_file(dir + "/vectors/rivers.json"), VRiverFile{}).rivers
+    roads := parse(read_file(dir + "/vectors/roads.json"), VRoadFile{}).roads
+    bake(w, lc, lake, sl, rivers, roads)
+    nraw := read_file(dir + "/vectors/names.json")
+    names := VNames{[]VPt{}, []VPt{}, []VPt{}}
+    if len(nraw) > 0 { names = parse(nraw, VNames{}) }
+    // lots as flat arrays: map x, y, width, depth, rotation, floors, programme
+    lotx := []float{}
+    loty := []float{}
+    lotw := []float{}
+    lotd := []float{}
+    lotr := []float{}
+    lotf := []int{}
+    lotp := []int{}
+    lraw := read_file(dir + "/vectors/lots.json")
+    if len(lraw) > 0 {
+        ls := parse(lraw, VLotFile{}).settlements
+        q := 0
+        for q < len(ls) {
+            z := 0
+            for z < len(ls[q].lots) {
+                l := ls[q].lots[z]
+                lotx = append(lotx, float(l[0]) / 10.0)
+                loty = append(loty, float(l[1]) / 10.0)
+                lotw = append(lotw, float(l[2]) / 10.0)
+                lotd = append(lotd, float(l[3]) / 10.0)
+                lotr = append(lotr, float(l[4]))
+                lotf = append(lotf, l[5])
+                lotp = append(lotp, l[6])
+                z = z + 1
+            }
+            q = q + 1
+        }
+    }
+
+    InitWindow(wx, wy, "terroir-view")
+    SetTargetFPS(120)
+    rlDisableBackfaceCulling()
+    far := 90000.0
+    pm := build_proj(float(wx) / float(wy), far)
+
+    // every chunk starts at the coarsest level (32 cells a vertex), then is refined as the camera gets close
+    w.cw = (w.n - 1) / 32 + 1
+    w.nchunks = w.cw * w.cw
+    models := []Model{}
+    steps := []int{}
+    c := 0
+    for c < w.nchunks {
+        models = append(models, build_chunk(w, c % w.cw, c / w.cw, 32))
+        steps = append(steps, 32)
+        c = c + 1
+    }
+
+    // the camera: map x east, map y south = world z, y up
+    px := w.size / 2.0
+    pz := w.size * 0.9
+    py := ground_at(w, px, pz) + 900.0
+    yaw := 3.14159265
+    pitch := 0.0 - 0.3
+    if camset {
+        px = cam_x
+        pz = cam_y
+        py = ground_at(w, px, pz) + cam_a
+        yaw = cam_yaw * 3.14159265 / 180.0
+        pitch = cam_pitch * 3.14159265 / 180.0
+    }
+    speed := 400.0
+    show_names := true
+    show_lots := true
+    show_help := shot == ""
+    stay_up := true
+    frame := 0
+    t_start := GetTime()
+    worst := 0.0
+    sum_dt := 0.0
+    built := 0
+    if shot == "" { DisableCursor() }
+    occ := alloc(4 + 400 * 16)
+    budget := 4
+    if shot != "" { budget = 100000 }
+    done := false
+    for !done && WindowShouldClose() == false {
+        dt := GetFrameTime()
+        if dt > 0.1 { dt = 0.1 }
+        if shot == "" && tour <= 0.0 {
+            md := GetMouseDelta()
+            yaw = yaw - md.x * 0.0025
+            pitch = clampf(pitch - md.y * 0.0025, 0.0 - 1.55, 1.55)
+            wh := GetMouseWheelMove()
+            if wh > 0.0 { speed = speed * 1.25 }
+            if wh < 0.0 { speed = speed / 1.25 }
+            speed = clampf(speed, 20.0, 6000.0)
+            sp := speed
+            if IsKeyDown(340) { sp = sp * 8.0 }
+            if IsKeyDown(341) { sp = sp * 40.0 }
+            fwd_x := sin(yaw) * cos(pitch)
+            fwd_y := sin(pitch)
+            fwd_z := cos(yaw) * cos(pitch)
+            if IsKeyDown(87) { px = px + fwd_x * sp * dt  py = py + fwd_y * sp * dt  pz = pz + fwd_z * sp * dt }
+            if IsKeyDown(83) { px = px - fwd_x * sp * dt  py = py - fwd_y * sp * dt  pz = pz - fwd_z * sp * dt }
+            if IsKeyDown(68) { px = px - cos(yaw) * sp * dt  pz = pz + sin(yaw) * sp * dt }
+            if IsKeyDown(65) { px = px + cos(yaw) * sp * dt  pz = pz - sin(yaw) * sp * dt }
+            if IsKeyDown(69) { py = py + sp * dt }
+            if IsKeyDown(81) { py = py - sp * dt }
+            if IsKeyPressed(78) { show_names = !show_names }
+            if IsKeyPressed(76) { show_lots = !show_lots }
+            if IsKeyPressed(72) { show_help = !show_help }
+            if IsKeyPressed(71) { stay_up = !stay_up }
+            if IsKeyPressed(79) {
+                px = w.size / 2.0
+                pz = w.size / 2.0
+                py = 52000.0
+                pitch = 0.0 - 1.45
+            }
+        }
+        if tour > 0.0 {
+            // a loop over the map, low over the ridges and then high over the whole of it
+            tt := (GetTime() - t_start) / tour
+            ang := tt * 6.2831853
+            rad := w.size * 0.32
+            px = w.size / 2.0 + cos(ang) * rad
+            pz = w.size / 2.0 + sin(ang) * rad
+            alt := 500.0 + 2500.0 * (0.5 - 0.5 * cos(ang * 2.0))
+            py = ground_at(w, px, pz) + alt
+            yaw = 0.0 - ang - 1.5708 + 3.14159265
+            pitch = 0.0 - 0.18
+            if GetTime() - t_start > tour { done = true }
+        }
+        gh := ground_at(w, clampf(px, 0.0, w.size - 1.0), clampf(pz, 0.0, w.size - 1.0))
+        if stay_up && py < gh + 6.0 { py = gh + 6.0 }
+        fx := sin(yaw) * cos(pitch)
+        fy := sin(pitch)
+        fz := cos(yaw) * cos(pitch)
+
+        // refine or coarsen the chunks nearest to the camera first, a few a frame
+        left := budget
+        for left > 0 {
+            best := 0 - 1
+            bd := 1000000000.0
+            q := 0
+            for q < w.nchunks {
+                ccx := (float(q % w.cw) * 32.0 + 16.0) * w.cell
+                ccz := (float(q / w.cw) * 32.0 + 16.0) * w.cell
+                ddx := ccx - px
+                ddz := ccz - pz
+                dd := sqrt(ddx * ddx + ddz * ddz)
+                ws := want_step(dd)
+                if ws != steps[q] && dd < bd {
+                    bd = dd
+                    best = q
+                }
+                q = q + 1
+            }
+            if best < 0 { break }
+            UnloadModel(models[best])
+            ddx2 := (float(best % w.cw) * 32.0 + 16.0) * w.cell - px
+            ddz2 := (float(best / w.cw) * 32.0 + 16.0) * w.cell - pz
+            ns := want_step(sqrt(ddx2 * ddx2 + ddz2 * ddz2))
+            models[best] = build_chunk(w, best % w.cw, best / w.cw, ns)
+            steps[best] = ns
+            built = built + 1
+            left = left - 1
+        }
+        if shot != "" && frame >= 1 {
+            // one more pass until nothing is left to refine
+            pend := 0
+            q2 := 0
+            for q2 < w.nchunks {
+                ex := (float(q2 % w.cw) * 32.0 + 16.0) * w.cell - px
+                ez := (float(q2 / w.cw) * 32.0 + 16.0) * w.cell - pz
+                if want_step(sqrt(ex * ex + ez * ez)) != steps[q2] { pend = pend + 1 }
+                q2 = q2 + 1
+            }
+            if pend == 0 && frame >= 2 { done = true }
+        }
+
+        camv := Camera3D{v3(px, py, pz), v3(px + fx, py + fy, pz + fz), v3(0.0, 1.0, 0.0), 66.0, 0}
+        BeginDrawing()
+        ClearBackground(col(150, 184, 214))
+        DrawRectangleGradientV(0, 0, wx, wy / 2, col(96, 140, 196), col(196, 212, 224))
+        BeginMode3D(camv)
+        rlSetMatrixProjection(pm)
+        q3 := 0
+        for q3 < w.nchunks {
+            ccx2 := (float(q3 % w.cw) * 32.0 + 16.0) * w.cell
+            ccz2 := (float(q3 / w.cw) * 32.0 + 16.0) * w.cell
+            ex2 := ccx2 - px
+            ez2 := ccz2 - pz
+            // skip the chunks wholly behind the camera
+            if ex2 * fx + ez2 * fz > 0.0 - 1500.0 || sqrt(ex2 * ex2 + ez2 * ez2) < 1500.0 { DrawModel(models[q3], v3(0.0, 0.0, 0.0), 1.0, col(255, 255, 255)) }
+            q3 = q3 + 1
+        }
+        if show_lots {
+            lq := 0
+            ndraw := 0
+            for lq < len(lotx) && ndraw < 2500 {
+                ldx := lotx[lq] - px
+                ldz := loty[lq] - pz
+                if ldx * ldx + ldz * ldz < 640000.0 {
+                    gy := ground_at(w, lotx[lq], loty[lq])
+                    hh := float(lotf[lq]) * 3.0 + 1.5
+                    rlPushMatrix()
+                    rlTranslatef(lotx[lq], gy + hh / 2.0, loty[lq])
+                    rlRotatef(0.0 - lotr[lq], 0.0, 1.0, 0.0)
+                    fill := 0.8
+                    DrawCube(v3(0.0, 0.0, 0.0), lotw[lq] * fill, hh, lotd[lq] * fill, col(lot_colour_r(lotp[lq]), lot_colour_g(lotp[lq]), lot_colour_b(lotp[lq])))
+                    rlPopMatrix()
+                    ndraw = ndraw + 1
+                }
+                lq = lq + 1
+            }
+        }
+        EndMode3D()
+        if show_names {
+            poke_i32(occ, 0, 0)
+            sq := 0
+            for sq < len(sl) {
+                gy2 := ground_at(w, sl[sq].x, sl[sq].y)
+                mdist := 1500.0
+                sz := 14
+                if sl[sq].kind == "city" {
+                    mdist = 80000.0
+                    sz = 26
+                } else if sl[sq].kind == "town" {
+                    mdist = 30000.0
+                    sz = 20
+                } else if sl[sq].kind == "village" {
+                    mdist = 6000.0
+                    sz = 16
+                }
+                label(camv, occ, sl[sq].x, gy2 + 60.0, sl[sq].y, sl[sq].name, sz, 255, 255, 255, mdist, px, py, pz, fx, fy, fz)
+                sq = sq + 1
+            }
+            pq := 0
+            for pq < len(names.peaks) {
+                label(camv, occ, names.peaks[pq].x, names.peaks[pq].z + 40.0, names.peaks[pq].y, names.peaks[pq].name, 16, 255, 236, 200, 25000.0, px, py, pz, fx, fy, fz)
+                pq = pq + 1
+            }
+            regd := 0.0
+            if py - gh > 2500.0 { regd = 120000.0 }
+            rq := 0
+            for rq < len(names.regions) {
+                label(camv, occ, names.regions[rq].x, 3200.0, names.regions[rq].y, names.regions[rq].name, 30, 255, 245, 150, regd, px, py, pz, fx, fy, fz)
+                rq = rq + 1
+            }
+            lk := 0
+            for lk < len(names.lakes) {
+                label(camv, occ, names.lakes[lk].x, w.sea + 30.0, names.lakes[lk].y, names.lakes[lk].name, 16, 190, 225, 255, 20000.0, px, py, pz, fx, fy, fz)
+                lk = lk + 1
+            }
+        }
+        DrawRectangle(0, 0, 420, 56, colt(0, 0, 0, 120))
+        DrawText("terroir-view   " + str(GetFPS()) + " fps   alt " + str(int(py - gh)) + " m   speed " + str(int(speed)) + " m/s", 10, 8, 18, col(255, 255, 255))
+        DrawText("x " + str(int(px)) + "  y " + str(int(pz)) + "   chunks refined: " + str(built), 10, 32, 16, col(220, 230, 240))
+        if show_help {
+            DrawRectangle(0, wy - 96, 760, 96, colt(0, 0, 0, 130))
+            DrawText("mouse look   W A S D move   Q / E down / up   Shift x8   Ctrl x40   wheel: base speed", 10, wy - 88, 16, col(255, 255, 255))
+            DrawText("N names   L lots   G stay above ground   O overview from 52 km   H this help   Esc quit", 10, wy - 64, 16, col(255, 255, 255))
+            DrawText("a viewer, not a renderer: baked light, no trees. The map is 50 km: Ctrl + W crosses it in about 12 s at the base speed", 10, wy - 40, 16, col(200, 215, 230))
+        }
+        EndDrawing()
+        if dt > worst && frame > 5 { worst = dt }
+        if frame > 5 { sum_dt = sum_dt + dt }
+        frame = frame + 1
+    }
+    if shot != "" { TakeScreenshot(shot) }
+    CloseWindow()
+    if tour > 0.0 && frame > 6 {
+        println("{\"ok\":true,\"data\":{\"frames\":" + str(frame) + ",\"mean_ms\":" + str(sum_dt / float(frame - 6) * 1000.0) + ",\"worst_ms\":" + str(worst * 1000.0) + ",\"chunks_built\":" + str(built) + "}}")
+    }
+}
