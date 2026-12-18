@@ -5,6 +5,7 @@ A quick 3D fly-over of a terroir world, to see what a seed made without an engin
 ```sh
 tools/view/build.sh                           # needs machin, a C compiler, OpenGL and X11; vendors raylib 5.0's prebuilt static release
 tools/view/terroir-view w                     # w is a folder made by `terroir gen`
+tools/view/terroir-view w --state s.json   # also writes the camera and the toggles to s.json (used by the test)
 tools/view/terroir-view w --cam 44480,9500,700,180,-20 --shot look.png    # one frame to a PNG (x, y, metres above ground, yaw, pitch in degrees)
 tools/view/terroir-view w --tour 30           # a 30 s loop at 3 km/s, prints the frame times as JSON
 ```
@@ -18,6 +19,12 @@ Measured on this machine (an integrated GPU, 1280 x 720, 2026-12-18): a 30 s tou
 Not measured: other GPUs, a window larger than 1280 x 720.
 
 What it is not: a renderer. There is no water shading, no trees, no sky beyond a gradient, no fog, and the light is baked, so a ridge does not shade as you turn. Linux and X11 only; it links the system OpenGL, so it is not part of the release binary and is built from source.
+
+## Tested with real input
+`tools/view/test.sh` builds the viewer, makes a small world and drives it on a private virtual display (Xvfb, so your screen is never touched): it renders a frame and checks it is not blank, then sends real X key, wheel and pointer events (python-xlib, XTEST) and reads the camera back through `--state FILE`.
+21 checks (2026-12-18): W, S, A, D, Q, E move the right way; Shift is x8 and Ctrl x40 (measured 8.6 and 40.4); the wheel changes the speed by 1.25 a notch; the mouse turns 0.0025 rad a pixel and the pitch stops short of straight up; O, N, L, H, G and Esc work.
+The test fails when the viewer is wrong: against a build with swapped strafe keys, Shift at x3 and H disabled it reported exactly those three failures.
+Not covered: the feel of the controls on a real mouse and GPU, and the web demo's controls (a browser test with synthetic events would be the next step).
 
 ## In the browser
 `docs/demo/index.html` is a WebGL 2 port of the same idea for the project site: `tools/web/bake.py WORLD OUT` bakes a world into 1.8 MB (heights at 64 m, the land-cover preview as the colours, and the names), and the page flies over it with the same controls. It shows terrain, rivers, roads, streets, houses (the lots, as boxes within 3 km), trees (low-poly conifers and broadleaf domes within 1.7 km, scattered per 64 m cell from the baked tree cover) and names; the desktop viewer does not draw trees yet.
