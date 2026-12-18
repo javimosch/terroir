@@ -10,6 +10,7 @@ extern "raylib" {
     cstruct Vector3 { x f32 y f32 z f32 }
     cstruct Camera3D { position Vector3 target Vector3 up Vector3 fovy f32 projection i32 }
     cstruct Model {}
+    cstruct Font {}
     cstruct Mesh { vertexCount i32 triangleCount i32 vertices ptr colors ptr vaoId u32 vboId ptr }
     cstruct Matrix { m0 f32 m4 f32 m8 f32 m12 f32 m1 f32 m5 f32 m9 f32 m13 f32 m2 f32 m6 f32 m10 f32 m14 f32 m3 f32 m7 f32 m11 f32 m15 f32 }
     fn InitWindow(i32, i32, string)
@@ -28,6 +29,8 @@ extern "raylib" {
     fn DrawModel(Model, Vector3, f32, Color)
     fn UnloadModel(Model)
     fn DrawText(string, i32, i32, i32, Color)
+    fn GetFontDefault() Font
+    fn DrawTextPro(Font, string, Vector2, Vector2, f32, f32, f32, Color)
     fn MeasureText(string, i32) i32
     fn IsKeyDown(i32) bool
     fn IsKeyPressed(i32) bool
@@ -530,6 +533,55 @@ func label(cam, occ, px, py, pz, text, size, r, g, b, maxd, camx, camy, camz, fw
     }
 }
 
+// a street name drawn along its street (rotated about its centre, never upside down), fading out with distance
+func label_street(cam, occ, font, px, py, pz, ux, uy, text, size, r, g, b, maxd, camx, camy, camz, fwx, fwy, fwz) {
+    dx := px - camx
+    dy := py - camy
+    dz := pz - camz
+    d := sqrt(dx * dx + dy * dy + dz * dz)
+    if d < maxd && d > 1.0 && (dx * fwx + dy * fwy + dz * fwz) / d > 0.3 {
+        sp := GetWorldToScreen(v3(px, py, pz), cam)
+        sp2 := GetWorldToScreen(v3(px + ux * 20.0, py, pz + uy * 20.0), cam)
+        ang := atan2(sp2.y - sp.y, sp2.x - sp.x)
+        if ang > 1.5707963 { ang = ang - 3.1415927 }
+        if ang < 0.0 - 1.5707963 { ang = ang + 3.1415927 }
+        if absf(ang) > 1.2 { ang = 0.0 }
+        sx := int(sp.x)
+        sy := int(sp.y)
+        if sx > 0 && sy > 70 && sx < GetScreenWidth() && sy < GetScreenHeight() {
+            tw := MeasureText(text, size)
+            w := absf(float(tw) * cos(ang)) + float(size) * absf(sin(ang))
+            h := absf(float(tw) * sin(ang)) + float(size) * absf(cos(ang))
+            x0 := sx - int(w / 2.0)
+            y0 := sy - int(h / 2.0)
+            free_spot := true
+            cnt := peek_i32(occ, 0)
+            q := 0
+            for q < cnt {
+                ox := peek_i32(occ, 4 + q * 16)
+                oy := peek_i32(occ, 8 + q * 16)
+                ow := peek_i32(occ, 12 + q * 16)
+                oh := peek_i32(occ, 16 + q * 16)
+                if x0 < ox + ow && x0 + int(w) > ox && y0 < oy + oh && y0 + int(h) > oy { free_spot = false }
+                q = q + 1
+            }
+            fade := clampf((maxd - d) / (maxd * 0.5), 0.0, 1.0)
+            if free_spot && cnt < 70 && fade > 0.05 {
+                poke_i32(occ, 4 + cnt * 16, x0)
+                poke_i32(occ, 8 + cnt * 16, y0)
+                poke_i32(occ, 12 + cnt * 16, int(w))
+                poke_i32(occ, 16 + cnt * 16, int(h))
+                poke_i32(occ, 0, cnt + 1)
+                deg := ang * 57.29578
+                o := Vector2{float(tw) / 2.0, float(size) / 2.0}
+                // the shadow only on the big (avenue) names: every rotated text is a draw call, and at street level there are hundreds in view
+                if size >= 18 { DrawTextPro(font, text, Vector2{sp.x + 1.0, sp.y + 1.0}, o, deg, float(size), 1.0, colt(0, 0, 0, int(200.0 * fade))) }
+                DrawTextPro(font, text, Vector2{sp.x, sp.y}, o, deg, float(size), 1.0, colt(r, g, b, int(255.0 * fade)))
+            }
+        }
+    }
+}
+
 func main() {
     a := args()
     if len(a) < 2 || a[1] == "--help" || a[1] == "-h" {
@@ -658,6 +710,8 @@ func main() {
     sty := []float{}
     stl := []float{}
     sta := []int{}
+    stux := []float{}
+    stuy := []float{}
     if len(lraw) > 0 && len(names.settlements) > 0 {
         ls2 := parse(lraw, VLotFile{}).settlements
         q := 0
@@ -666,6 +720,8 @@ func main() {
             bl := make([]float, nn)
             bx := make([]float, nn)
             by := make([]float, nn)
+            bux := make([]float, nn)
+            buy := make([]float, nn)
             z := 0
             for z < len(ls2[q].streets) && z < len(names.settlements[q].streets.of) {
                 k := names.settlements[q].streets.of[z]
@@ -677,6 +733,8 @@ func main() {
                     bl[k] = ln
                     bx[k] = float(sg[0] + sg[2]) / 20.0
                     by[k] = float(sg[1] + sg[3]) / 20.0
+                    bux[k] = dx / ln
+                    buy[k] = dy / ln
                 }
                 z = z + 1
             }
@@ -688,6 +746,8 @@ func main() {
                     sty = append(sty, by[k2])
                     stl = append(stl, bl[k2])
                     sta = append(sta, 0)
+                    stux = append(stux, bux[k2])
+                    stuy = append(stuy, buy[k2])
                 }
                 k2 = k2 + 1
             }
@@ -701,6 +761,8 @@ func main() {
                 sty = append(sty, float(sg[1] + sg[3]) / 20.0)
                 stl = append(stl, sqrt(dx * dx + dy * dy))
                 sta = append(sta, 1)
+                stux = append(stux, dx / sqrt(dx * dx + dy * dy + 0.0001))
+                stuy = append(stuy, dy / sqrt(dx * dx + dy * dy + 0.0001))
                 z = z + 1
             }
             q = q + 1
@@ -708,6 +770,7 @@ func main() {
     }
 
     InitWindow(wx, wy, "terroir-view")
+    font := GetFontDefault()
     SetTargetFPS(120)
     rlDisableBackfaceCulling()
     far := 90000.0
@@ -925,7 +988,7 @@ func main() {
                     if tdx * tdx + tdz * tdz < 640000.0 {
                         sz2 := 14
                         if sta[tq] == 1 { sz2 = 18 }
-                        label(camv, occ, stx[tq], ground_at(w, stx[tq], sty[tq]) + 4.0, sty[tq], stn[tq], sz2, 235, 240, 245, 800.0, px, py, pz, fx, fy, fz)
+                        label_street(camv, occ, font, stx[tq], ground_at(w, stx[tq], sty[tq]) + 4.0, sty[tq], stux[tq], stuy[tq], stn[tq], sz2, 235, 240, 245, 800.0, px, py, pz, fx, fy, fz)
                     }
                     tq = tq + 1
                 }

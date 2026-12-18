@@ -61,15 +61,21 @@ const srv = http.createServer((q, r) => {
   check('N toggles names and back', n0 !== n1 && (await cam()).names === n0, `${n0} -> ${n1}`);
   await p.keyboard.press('KeyO'); await p.waitForTimeout(150); const o = await cam(); check('O jumps to the overview', o.alt > 30000 && o.pitch < -0.9, `alt ${o.alt.toFixed(0)}`);
   await p.keyboard.press('KeyT'); await p.waitForTimeout(150); check('T starts the auto tour and moves the camera by itself', (await cam()).mode === 'tour');
-  const t0 = await cam(); await p.waitForTimeout(700); check('the tour flies without input', dist(t0, await cam()) > 20);
+  const t0 = await cam(); let t1 = t0; for (let i = 0; i < 400 && t1.T - t0.T < 0.7; i++) { await p.waitForTimeout(25); t1 = await cam(); } check('the tour flies without input (over 0.7 s of its own time)', dist(t0, t1) > 20, `${dist(t0, t1).toFixed(0)} m in ${(t1.T - t0.T).toFixed(2)} s`);
   await p.click('#bTour'); check('the button takes control back', (await cam()).mode === 'free');
   await p.click('#bNames'); await p.waitForTimeout(80); check('the Names button toggles', (await cam()).names !== n0); await p.click('#bNames');
+  // street names follow their streets: near a city some labels are rotated, none upside down, and the far ones are fainter than the near ones
+  await p.goto(url + '?cam=44480,5300,200,150,-25'); await p.waitForFunction(() => window.__ready === true, null, { timeout: 60000 }); await p.waitForTimeout(1200);
+  const labs = await p.evaluate(() => [...document.querySelectorAll('.lab')].filter(e => e.style.display === 'block' && /rotate\(/.test(e.style.transform)).map(e => ({ t: e.textContent, a: parseFloat(e.style.transform.match(/rotate\(([-0-9.]+)rad/)[1]), o: parseFloat(e.style.opacity) })));
+  check('street names are rotated along their streets (at least 4 near the city)', labs.length >= 4 && labs.some(l => Math.abs(l.a) > 0.15), `${labs.length} rotated, angles ${labs.slice(0, 5).map(l => l.a.toFixed(2)).join(' ')}`);
+  check('no street name is upside down or end-on (angle within 1.2 rad)', labs.every(l => Math.abs(l.a) <= 1.2));
+  check('street names fade with distance (opacity between 0.05 and 1, not all equal)', labs.every(l => l.o >= 0.05 && l.o <= 1) && new Set(labs.map(l => l.o.toFixed(2))).size > 1, `opacities ${labs.slice(0, 6).map(l => l.o.toFixed(2)).join(' ')}`);
   // touch pads: touchstart on the forward pad moves the camera, touchend stops it
   await p.setViewportSize({ width: 390, height: 800 }); await p.waitForTimeout(200);
   await p.evaluate(() => { document.querySelector('.pad').style.display = 'flex'; });
-  const m0 = await cam(); await p.dispatchEvent('#pF', 'touchstart'); await p.waitForTimeout(500); await p.dispatchEvent('#pF', 'touchend'); await p.waitForTimeout(100);
+  const m0 = await cam(); await p.dispatchEvent('#pF', 'touchstart'); for (let i = 0; i < 400 && (await cam()).T - m0.T < 0.4; i++) await p.waitForTimeout(25); await p.dispatchEvent('#pF', 'touchend'); await p.waitForTimeout(100);
   const m1 = await cam(); check('the on-screen forward pad moves the camera (touch)', dist(m0, m1) > 5, `${dist(m0, m1).toFixed(0)} m`);
-  const m2 = await cam(); await p.waitForTimeout(300); check('and stops on touchend', dist(m2, await cam()) < 2);
+  const m2 = await cam(); for (let i = 0; i < 400 && (await cam()).T - m2.T < 0.3; i++) await p.waitForTimeout(25); check('and stops on touchend', dist(m2, await cam()) < 2);
   const over = await p.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
   check('no horizontal overflow at 390 px', !over);
   check('no console errors during the whole run', errs.length === 0, errs.join('; '));

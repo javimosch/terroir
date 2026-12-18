@@ -13,7 +13,7 @@ tools/view/terroir-view w --tour 30           # a 30 s loop at 3 km/s, prints th
 Mouse looks, `W A S D` move, `Q`/`E` down and up, `Shift` x8, `Ctrl` x40, the wheel changes the base speed (20 to 6000 m/s), `N` names, `L` lots, `G` stay above the ground, `O` overview from 52 km, `H` help, `Esc` quits.
 
 What it draws: terrain in 1 km chunks that get coarser with distance (32, 64, 128, 256, 512 and 1024 m between vertices) with skirts so neighbours never crack; land-cover colours with a fixed light from the north-west baked in;
-rivers (order 2 and up), roads and settlement ground baked into the colours; the lots within 800 m as boxes; names (settlements, peaks, lakes, and regions when you are high) that do not overlap, and street and avenue names when you are under 900 m and within 800 m of them.
+rivers (order 2 and up), roads and settlement ground baked into the colours; the lots within 800 m as boxes; names (settlements, peaks, lakes, and regions when you are high) that do not overlap, and street and avenue names when you are under 900 m and within 800 m of them, drawn along their street (never upside down) and fading out with distance.
 
 Measured on this machine (an integrated GPU, 1280 x 720, 2026-12-18): a 30 s tour of a default 50 km world at about 3 km/s held 8.3 ms a frame on average and 9.3 ms at worst (the 120 fps cap), refining 4 chunks a frame throughout.
 Not measured: other GPUs, a window larger than 1280 x 720.

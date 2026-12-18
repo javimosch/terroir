@@ -264,13 +264,13 @@ function labels(vp, cam, fw) {
   if (!names) return;
   const W = innerWidth, Hh = innerHeight, occ = []; let used = 0;
   const cand = [];
-  const add = (txt, x, y, z, size, maxd, col, prio) => { const dx = x - cam[0], dy = y - cam[1], dz = z - cam[2], d = Math.hypot(dx, dy, dz); if (d < maxd && d > 1 && (dx * fw[0] + dy * fw[1] + dz * fw[2]) / d > 0.3) cand.push([prio, d, txt, x, y, z, size, col]); };
+  const add = (txt, x, y, z, size, maxd, col, prio, dir) => { const dx = x - cam[0], dy = y - cam[1], dz = z - cam[2], d = Math.hypot(dx, dy, dz); if (d < maxd && d > 1 && (dx * fw[0] + dy * fw[1] + dz * fw[2]) / d > 0.3) cand.push([prio, d, txt, x, y, z, size, col, dir, maxd]); };
   for (const s of D.settlements) { const k = s[1]; add(s[0], s[2], ground(s[2], s[3]) + 60, s[3], k === "city" ? 26 : k === "town" ? 19 : k === "village" ? 14 : 12, k === "city" ? 80000 : k === "town" ? 30000 : k === "village" ? 6000 : 1500, "#fff", k === "city" ? 0 : k === "town" ? 1 : 3); }
   for (const p of D.peaks) add(p[0], p[1], p[3] + 40, p[2], 14, 25000, "#ffecc8", 2);
   for (const l of D.lakes) add(l[0], l[1], SEA + 30, l[2], 14, 20000, "#bfe1ff", 4);
   if (py - ground(px, pz) > 2500) for (const r of D.regions) add(r[0], r[1], 3200, r[2], 28, 120000, "#fff59a", 0);
   // street and avenue names, only near the ground and near the camera
-  if (py - ground(px, pz) < 900) for (const t of SN) { const dx = t[1] - cam[0], dz = t[2] - cam[2]; if (dx * dx + dz * dz < 640000 && t[3] >= 40) add(t[0], t[1], ground(t[1], t[2]) + 4, t[2], t[4] ? 14 : 11, 800, t[4] ? "#ffe3b0" : "#e8eef2", t[4] ? 2 : 5); }
+  if (py - ground(px, pz) < 900) for (const t of SN) { const dx = t[1] - cam[0], dz = t[2] - cam[2]; if (dx * dx + dz * dz < 640000 && t[3] >= 40) add(t[0], t[1], ground(t[1], t[2]) + 4, t[2], t[4] ? 14 : 11, 800, t[4] ? "#ffe3b0" : "#e8eef2", t[4] ? 2 : 5, [Math.cos(t[5] * Math.PI / 180), Math.sin(t[5] * Math.PI / 180)]); }
   cand.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   for (const c of cand) {
     if (used >= pool.length) break;
@@ -279,12 +279,28 @@ function labels(vp, cam, fw) {
     if (cw <= 0) continue;
     const sx = (cx / cw * 0.5 + 0.5) * W, sy = (1 - (cy / cw * 0.5 + 0.5)) * Hh;
     if (sx < 0 || sy < 70 || sx > W || sy > Hh) continue;
-    const w = c[2].length * c[6] * 0.58, h = c[6] + 2;
-    let ok = true; for (const o of occ) if (sx - w / 2 < o[0] + o[2] && sx + w / 2 > o[0] && sy < o[1] + o[3] && sy + h > o[1]) { ok = false; break; }
+    const w0 = c[2].length * c[6] * 0.58, h0 = c[6] + 2;
+    // a street name follows the street: the angle on the screen of a point 20 m along it, kept readable (never upside down), fading out with distance
+    let ang = 0, w = w0, h = h0, op = 1;
+    if (c[8]) {
+      const x2 = x + c[8][0] * 20, z2 = z + c[8][1] * 20;
+      const c2x = vp[0] * x2 + vp[4] * y + vp[8] * z2 + vp[12], c2y = vp[1] * x2 + vp[5] * y + vp[9] * z2 + vp[13], c2w = vp[3] * x2 + vp[7] * y + vp[11] * z2 + vp[15];
+      if (c2w > 0) {
+        const s2x = (c2x / c2w * 0.5 + 0.5) * W, s2y = (1 - (c2y / c2w * 0.5 + 0.5)) * Hh;
+        ang = Math.atan2(s2y - sy, s2x - sx); if (ang > Math.PI / 2) ang -= Math.PI; if (ang < -Math.PI / 2) ang += Math.PI;
+        if (Math.abs(ang) > 1.2) ang = 0;                 // seen end-on: keep it flat rather than a vertical word
+        w = Math.abs(w0 * Math.cos(ang)) + h0 * Math.abs(Math.sin(ang)); h = Math.abs(w0 * Math.sin(ang)) + h0 * Math.abs(Math.cos(ang));
+      }
+      op = Math.max(0, Math.min(1, (c[9] - c[1]) / (c[9] * 0.5)));
+      if (op < 0.05) continue;
+    }
+    const top = c[8] ? sy - h / 2 : sy;
+    let ok = true; for (const o of occ) if (sx - w / 2 < o[0] + o[2] && sx + w / 2 > o[0] && top < o[1] + o[3] && top + h > o[1]) { ok = false; break; }
     if (!ok) continue;
-    occ.push([sx - w / 2, sy, w, h]);
-    const el = pool[used++]; el.style.display = "block"; el.textContent = c[2]; el.style.fontSize = c[6] + "px"; el.style.color = c[7];
-    el.style.transform = `translate(${Math.round(sx - w / 2)}px,${Math.round(sy)}px)`;
+    occ.push([sx - w / 2, top, w, h]);
+    const el = pool[used++]; el.style.display = "block"; el.textContent = c[2]; el.style.fontSize = c[6] + "px"; el.style.color = c[7]; el.style.opacity = op;
+    el.style.transformOrigin = "50% 50%";
+    el.style.transform = c[8] ? `translate(${Math.round(sx - w0 / 2)}px,${Math.round(sy - h0 / 2)}px) rotate(${ang.toFixed(3)}rad)` : `translate(${Math.round(sx - w / 2)}px,${Math.round(sy)}px)`;
   }
   for (let i = used; i < pool.length; i++) pool[i].style.display = "none";
 }
