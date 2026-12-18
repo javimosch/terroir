@@ -41,7 +41,7 @@ Coordinates are the world's: metres, x east, y south, from the north-west corner
 | water | rivers (width, surface height), lakes, sea level | `rivers.json`, `layers/lakes`, `sea` | baked into the ground colour |
 | trees | where trees grow and what they look like | `layers/tree_*.u8.z`, models named here | not drawn |
 | fx | fog, sky, sun, rain, glow | this file | not drawn |
-| presets | named bundles of cost | this file | not read |
+| presets | named bundles of cost | this file | `--preset NAME` overrides the `lod` distances; `render_scale`, `texture_max_px`, `filter` are not read |
 
 ### props
 `props.json`: `{"models":"props","hide_lots":false,"places":[{"name","x","y","yaw"}]}`. `name` is `<models>/<name>.glb`. A model's origin is the middle of its footprint on the ground, +z its front. A lot with a prop within 2 m is replaced by the prop; with `hide_lots` every lot of a settlement that has a prop is hidden, and the props are the city. A reader draws a prop as itself near the camera and as a stand-in (its bounding box, or its lot box) beyond.
@@ -73,6 +73,6 @@ A preset overrides cost, never content: `render_scale` (fraction of the window t
 - The name: `scene` is a working name.
 
 ## Next
-1. `terroir-view` reads `scene.json` (lod, presets) instead of flags.
+1. ~~`terroir-view` reads `scene.json` (lod, presets) instead of flags.~~ Done for `lod`, the props file and `--preset`; flags still win.
 2. A Godot reader, measured on the 1 km2 city, then a second look at this file.
 3. Trees and fx in `terroir-view`, since they are the layers with no reader yet.
