@@ -57,7 +57,7 @@ temperature inversions, glaciers, soil, and the arid, tropical and boreal preset
 ## Settlements and roads (2026-12-17): checks against what is known
 On a 30 km steppe test world (seed 5): 1 city, 3 towns, 43 villages, 108 hamlets, about 200,000 people in 900 km2 (about 220 per km2, rural Europe is roughly 100 to 200); roads 292 km, 0.3 km/km2;
 the town-to-town road is 1.2 times the straight line (real roads detour 1.2 to 1.4); 77 bridges. The settlements sit in the low, wetter valleys and the high ground is empty, which is how real settlement works
-but gives a very uneven map to play on. Not checked: rank-size over many towns, road hierarchy against real networks, building lots (built since: districts, avenues, plaza; plausible, not compared with real plans).
+but gives a very uneven map to play on. Roads are smoothed since 0.11 (share of length along grid directions 54% to 14%). Not checked: rank-size over many towns, road hierarchy against real networks, building lots (built since: districts, avenues, plaza; plausible, not compared with real plans).
 
 ## Fits baked into 0.9.0 (2026-12-17)
 Random search on full 50 km worlds, five rounds of 16 candidates, then three unseen seeds. `tools/fits/*.json` hold the parameters, `tools/refs/*.json` the real statistics (from SRTM, numbers only).

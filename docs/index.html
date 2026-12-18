@@ -3,7 +3,7 @@
 <title>terroir: strategy-game worlds as data, from a seed</title>
 <meta name="description" content="Free (MIT) command-line tool that generates a seeded 50 x 50 km world for strategy games as simulation data: terrain, rivers, climate, forests, cities with streets and lots, roads, bridges. One small lossless file.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="apple-touch-icon.png">
-<meta property="og:type" content="website"><meta property="og:title" content="terroir: strategy-game worlds as data, from a seed"><meta property="og:description" content="A seeded 50 x 50 km world as simulation data: terrain, rivers, climate, forests, cities, roads. 3.63 MB, one lossless file."><meta property="og:url" content="https://javimosch.github.io/terroir/"><meta property="og:image" content="https://javimosch.github.io/terroir/og.png">
+<meta property="og:type" content="website"><meta property="og:title" content="terroir: strategy-game worlds as data, from a seed"><meta property="og:description" content="A seeded 50 x 50 km world as simulation data: terrain, rivers, climate, forests, cities, roads. 3.73 MB, one lossless file."><meta property="og:url" content="https://javimosch.github.io/terroir/"><meta property="og:image" content="https://javimosch.github.io/terroir/og.png">
 <meta name="twitter:card" content="summary_large_image"><meta name="theme-color" content="#12503c">
 <style>
 :root{--paper:#f4f3ec;--card:#fff;--ink:#0f211b;--ink2:#3b4f47;--line:#dbe0d8;--green:#12503c;--coral:#ff5d3b}
@@ -24,11 +24,11 @@ ul.l{padding-left:20px}ul.l li{margin:6px 0}footer{margin:70px 0 36px;font-size:
 @media(max-width:760px){.two{grid-template-columns:1fr}header img{width:96px;height:96px}}
 </style></head><body><div class="w">
 <header><img src="icon.svg" alt="terroir: contour lines round a massif, a river, a road and a settlement"><div><h1>terroir</h1>
-<p class="lead">A whole strategy-game world from a seed, as data and not pictures: terrain, rivers, climate, forests, cities with named streets and lots, roads and bridges. One lossless file of 3.63 MB for 50 x 50 km, so any engine decides how to draw it.</p>
+<p class="lead">A whole strategy-game world from a seed, as data and not pictures: terrain, rivers, climate, forests, cities with named streets and lots, roads and bridges. One lossless file of 3.73 MB for 50 x 50 km, so any engine decides how to draw it.</p>
 <a class="btn" href="https://github.com/javimosch/terroir/releases/latest">Download</a><a class="btn o" href="demo/">Fly over a world</a><a class="btn o" href="https://github.com/javimosch/terroir">GitHub</a></div></header>
-<p class="note"><strong>Early (terroir 0.10.0).</strong> MIT licence. Linux x86-64 only. The terrain is checked against real landscapes (below), the rest is plausible, not measured. One seed makes a world in about 53 seconds on 8 cores.</p>
+<p class="note"><strong>Early (terroir 0.11.0).</strong> MIT licence. Linux x86-64 only. The terrain is checked against real landscapes (below), the rest is plausible, not measured. One seed makes a world in about 22 seconds on 8 cores.</p>
 <img class="hero" src="img/hero.jpg" width="1100" height="1100" alt="A 50 km world seen from above: a massif with valleys, rivers, lakes, settlements and roads">
-<p class="cap">Seed 7, <code>terroir gen --archetype highlands --out w --look</code>: hillshade, rivers by order, lakes, roads (orange) and settlements (red). 429 settlements, 1314 km of roads, 308 bridges.</p>
+<p class="cap">Seed 7, <code>terroir gen --archetype highlands --out w --look</code>: hillshade, rivers by order, lakes, roads (orange) and settlements (red). 429 settlements, 1186 km of roads, 308 bridges.</p>
 
 <h2>What one seed makes</h2>
 <div class="g4">
@@ -50,9 +50,9 @@ ul.l{padding-left:20px}ul.l li{margin:6px 0}footer{margin:70px 0 36px;font-size:
 <p>Every settlement gets lots (a place for a building, with a programme, footprint and floors) and the streets between them: about 33000 lots in this world, 27000 of them houses. <code>terroir look w --settlement city</code> draws any of them.</p>
 
 <h2>One small file</h2>
-<p>Everything above, plus nav flags per cell (foot, wheels, tracks, buildable, forest, ford) and a file of chokepoints, airfields, resources and start sites, fits in <strong>3.63 MB</strong> (8.17 MB as a folder). <code>terroir pack</code> and <code>unpack</code> are lossless: the folder comes back byte for byte.
+<p>Everything above, plus nav flags per cell (foot, wheels, tracks, buildable, forest, ford) and a file of chokepoints, airfields, resources and start sites, fits in <strong>3.73 MB</strong> (8.42 MB as a folder). <code>terroir pack</code> and <code>unpack</code> are lossless: the folder comes back byte for byte.
 The terrain is 1.52 MB of it: heights are an interpolating pyramid (every other sample is a coarser level, the rest are predicted from their neighbours) with Rice codes.</p>
-<div class="sx"><table><tr><th>file</th><th>as a folder</th><th>in the pack</th></tr><tr><td><code>layers/height.u16.z</code></td><td>3.97 MB</td><td>1.52 MB</td></tr><tr><td><code>layers/nav.u8.z</code></td><td>404.6 KB</td><td>404.6 KB</td></tr><tr><td><code>layers/tree_conifer.u8.z</code></td><td>388.6 KB</td><td>388.6 KB</td></tr><tr><td><code>vectors/lots.json</code></td><td>1.48 MB</td><td>324.6 KB</td></tr><tr><td><code>layers/tree_broadleaf.u8.z</code></td><td>305.9 KB</td><td>305.9 KB</td></tr><tr><td><code>vectors/rivers.json</code></td><td>854.3 KB</td><td>226.4 KB</td></tr><tr><td><code>layers/landcover.u8.z</code></td><td>215.6 KB</td><td>215.6 KB</td></tr><tr><td><code>layers/climate_precip.u8.z</code></td><td>83.5 KB</td><td>83.5 KB</td></tr><tr><td><code>layers/climate_temp.u8.z</code></td><td>72.4 KB</td><td>72.4 KB</td></tr></table></div>
+<div class="sx"><table><tr><th>file</th><th>as a folder</th><th>in the pack</th></tr><tr><td><code>layers/height.u16.z</code></td><td>3.97 MB</td><td>1.52 MB</td></tr><tr><td><code>layers/nav.u8.z</code></td><td>404.6 KB</td><td>404.6 KB</td></tr><tr><td><code>layers/tree_conifer.u8.z</code></td><td>388.6 KB</td><td>388.6 KB</td></tr><tr><td><code>vectors/lots.json</code></td><td>1.48 MB</td><td>324.6 KB</td></tr><tr><td><code>layers/tree_broadleaf.u8.z</code></td><td>305.9 KB</td><td>305.9 KB</td></tr><tr><td><code>vectors/rivers.json</code></td><td>854.3 KB</td><td>226.4 KB</td></tr><tr><td><code>layers/landcover.u8.z</code></td><td>215.6 KB</td><td>215.6 KB</td></tr><tr><td><code>vectors/roads.json</code></td><td>370.8 KB</td><td>131.3 KB</td></tr><tr><td><code>layers/climate_precip.u8.z</code></td><td>83.5 KB</td><td>83.5 KB</td></tr></table></div>
 
 <h2>Checked against real landscapes</h2>
 <p>The same statistics are measured on four real 50 km windows of NASA SRTM elevation data (public domain; only the numbers are kept here) and on a generated world. The highlands archetype is fitted to the Alps window (steppe to the hills, coast to a Dalmatian coast) and the fit is checked on seeds it never saw, which once caught the erosion blowing up.</p>

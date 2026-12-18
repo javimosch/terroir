@@ -161,6 +161,21 @@ assert all(0<=r[\"index\"]<len(R) for r in n[\"rivers\"]) and all(0<=r[\"index\"
 assert len(n[\"regions\"])>=1 and all(p[\"name\"] for p in n[\"peaks\"])
 w=json.load(open(d+\"world.json\"));n4=w[\"n\"]//4;m=zlib.decompress(open(d+\"layers/regions.u8.z\",\"rb\").read());assert len(m)==n4*n4 and max(m)<=len(n[\"regions\"])"'
 ok "names verb rewrites the same file gen made, and is refused on a missing world" 'cp w_dense/vectors/names.json nm_before.json && "$B" names w_dense >/dev/null && cmp -s nm_before.json w_dense/vectors/names.json && [ $(code names nowhere) = 92 ] && [ $(code names) = 80 ]'
+ok "roads are smooth curves (few grid-direction runs), bridges sit on road vertices, no gap over 250 m" 'python3 -c "
+import json,math
+d=\"w_dense/vectors/\";R=json.load(open(d+\"roads.json\"))[\"roads\"];B=json.load(open(d+\"bridges.json\"))[\"bridges\"]
+tot=art=0;gap=0
+for r in R:
+    P=r[\"pts\"]
+    for i in range(len(P)-1):
+        dx=P[i+1][0]-P[i][0];dy=P[i+1][1]-P[i][1];l=math.hypot(dx,dy);tot+=l;gap=max(gap,l)
+        a=math.degrees(math.atan2(dy,dx))%45
+        if l>100 and min(a,45-a)<2: art+=l
+assert tot>0 and art/tot<0.35, art/tot
+assert gap<=250, gap
+vs=set((round(p[0],1),round(p[1],1)) for r in R for p in r[\"pts\"])
+assert all((round(b[\"x\"],1),round(b[\"y\"],1)) in vs for b in B)
+assert all(len(p)==3 for r in R for p in r[\"pts\"])"'
 ok "dense has more settlements than sparse" 'python3 -c "
 import json
 def n(f):
