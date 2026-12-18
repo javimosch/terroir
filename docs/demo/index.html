@@ -120,7 +120,7 @@ function template(s) {            // a chunk of CH cells at s cells a vertex, wi
 
 
 // ---- roads and streets: ribbons draped on the terrain; houses: instanced boxes ----
-let rProg, bProg, rib = null, boxes = null;
+let rProg, bProg, rib = null, boxes = null, SN = [];
 const PAL = new Float32Array([205, 170, 120, 176, 118, 108, 232, 190, 60, 90, 112, 176, 120, 120, 132, 150, 150, 140, 190, 162, 100, 160, 130, 80, 245, 245, 245, 60, 172, 110].map(v => v / 255));
 function ribbons(list) {       // list of {pts:[x,z,...], hw, k, r, col:[r,g,b]}
   const v = [], idx = [];
@@ -203,7 +203,7 @@ $("bNames").onclick = toggleNames;
 for (const [id, k] of [["pF", "KeyW"], ["pB", "KeyS"], ["pU", "KeyE"], ["pD", "KeyQ"]]) { const b = $(id); const on = e => { e.preventDefault(); if (mode === "tour") setMode("free"); keys[k] = true; }, off = () => { keys[k] = false; }; b.addEventListener("touchstart", on, { passive: false }); b.addEventListener("touchend", off); b.addEventListener("mousedown", on); b.addEventListener("mouseup", off); }
 
 // ---- labels ----
-const pool = []; for (let i = 0; i < 90; i++) { const d = document.createElement("div"); d.className = "lab"; document.body.appendChild(d); pool.push(d); }
+const pool = []; for (let i = 0; i < 130; i++) { const d = document.createElement("div"); d.className = "lab"; document.body.appendChild(d); pool.push(d); }
 function labels(vp, cam, fw) {
   if (!names) return;
   const W = innerWidth, Hh = innerHeight, occ = []; let used = 0;
@@ -213,6 +213,8 @@ function labels(vp, cam, fw) {
   for (const p of D.peaks) add(p[0], p[1], p[3] + 40, p[2], 14, 25000, "#ffecc8", 2);
   for (const l of D.lakes) add(l[0], l[1], SEA + 30, l[2], 14, 20000, "#bfe1ff", 4);
   if (py - ground(px, pz) > 2500) for (const r of D.regions) add(r[0], r[1], 3200, r[2], 28, 120000, "#fff59a", 0);
+  // street and avenue names, only near the ground and near the camera
+  if (py - ground(px, pz) < 900) for (const t of SN) { const dx = t[1] - cam[0], dz = t[2] - cam[2]; if (dx * dx + dz * dz < 640000 && t[3] >= 40) add(t[0], t[1], ground(t[1], t[2]) + 4, t[2], t[4] ? 14 : 11, 800, t[4] ? "#ffe3b0" : "#e8eef2", t[4] ? 2 : 5); }
   cand.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   for (const c of cand) {
     if (used >= pool.length) break;
@@ -297,6 +299,7 @@ async function main() {
     $("lp").textContent = "roads and houses...";
     const rd = await (await fetch("roads.json")).json();
     const sg = new Uint16Array(await gunzip(await (await fetch("streets.bin.gz")).arrayBuffer()));
+    SN = await (await fetch("streetnames.json")).json();
     const lotbuf = await gunzip(await (await fetch("lots.bin.gz")).arrayBuffer());
     for (const n of ["uVP", "uChunk", "uStep", "uDrop", "uN", "uCell", "uCam", "uH", "uC", "uFog", "uFogD"]) loc[n] = gl.getUniformLocation(program, n);
     lods = STEPS.map(template);

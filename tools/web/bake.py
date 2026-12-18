@@ -5,6 +5,7 @@
    roads.json     road polylines in whole metres: {"c":[class 0 highway..3 local],"p":[[x,y,x,y,...]]}
    lots.bin.gz    10 bytes a lot: x u16 m, y u16 m, width u8 (0.5 m), depth u8 (0.5 m), rotation u8 (2 degrees), floors u8, programme u8, pad u8
    streets.bin.gz 5 u16 a street segment: x0 y0 x1 y1 (m), 1 if an avenue
+   streetnames.json  [[name, x, y, length_m, avenue(0/1)], ...]: one label per street or avenue, at the middle of its longest segment (m)
    demo.json      size, ranges and the names to label (settlements, peaks, lakes, regions)
 usage: bake.py WORLD_DIR OUT_DIR [TERROIR_BINARY]"""
 import gzip, json, os, subprocess, sys, tempfile, zlib
@@ -47,6 +48,21 @@ la = np.array(rec, dtype=[("x", "<u2"), ("y", "<u2"), ("w", "u1"), ("d", "u1"), 
 with gzip.GzipFile(f"{out}/lots.bin.gz", "wb", 9, mtime=0) as f: f.write(la.tobytes())
 sa = np.array(seg, dtype="<u2")
 with gzip.GzipFile(f"{out}/streets.bin.gz", "wb", 9, mtime=0) as f: f.write(sa.tobytes())
+# street and avenue names: names.json "of" indexes each settlement's lots.json "streets"; one label per name at its longest segment
+NS = json.load(open(f"{world}/vectors/names.json"))["settlements"]
+labels = []
+for i, e in enumerate(NS):
+    if "streets" not in e: continue
+    best = {}
+    for k, (a, b, c, d) in zip(e["streets"]["of"], L[i]["streets"]):
+        if k < 0: continue
+        ln = ((c - a) ** 2 + (d - b) ** 2) ** 0.5 / 10
+        if k not in best or ln > best[k][0]: best[k] = (ln, (a + c) / 20, (b + d) / 20)
+    for k, (ln, x, y) in best.items():
+        labels.append([e["streets"]["names"][k], round(x), round(y), round(ln), 0])
+    for nm_, (a, b, c, d) in zip(e.get("avenues", []), L[i].get("avenues", [])):
+        labels.append([nm_, round((a + c) / 20), round((b + d) / 20), round(((c - a) ** 2 + (d - b) ** 2) ** 0.5 / 10), 1])
+json.dump(labels, open(f"{out}/streetnames.json", "w"), separators=(",", ":"), ensure_ascii=False)
 st = json.load(open(f"{world}/vectors/settlements.json"))["settlements"]
 nm = json.load(open(f"{world}/vectors/names.json"))
 demo = {
@@ -58,5 +74,5 @@ demo = {
     "regions": [[r["name"], round(r["x"]), round(r["y"])] for r in nm["regions"]],
 }
 json.dump(demo, open(f"{out}/demo.json", "w"), separators=(",", ":"))
-for f in ("height.u16.gz", "color.jpg", "demo.json", "roads.json", "lots.bin.gz", "streets.bin.gz"):
+for f in ("height.u16.gz", "color.jpg", "demo.json", "roads.json", "lots.bin.gz", "streets.bin.gz", "streetnames.json"):
     print(f, os.path.getsize(f"{out}/{f}"))

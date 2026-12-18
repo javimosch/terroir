@@ -68,10 +68,21 @@ type VPtList struct {
     settlements []VPt
 }
 
+type VNStr struct {
+    names []string
+    of []int
+}
+
+type VNSet struct {
+    avenues []string
+    streets VNStr
+}
+
 type VNames struct {
     peaks []VPt
     regions []VPt
     lakes []VPt
+    settlements []VNSet
 }
 
 type VRiver struct {
@@ -95,6 +106,8 @@ type VRoadFile struct {
 type VLotSet struct {
     kind string
     lots [][]int
+    streets [][]int
+    avenues [][]int
 }
 
 type VLotFile struct {
@@ -604,7 +617,7 @@ func main() {
     roads := parse(read_file(dir + "/vectors/roads.json"), VRoadFile{}).roads
     bake(w, lc, lake, sl, rivers, roads)
     nraw := read_file(dir + "/vectors/names.json")
-    names := VNames{[]VPt{}, []VPt{}, []VPt{}}
+    names := VNames{[]VPt{}, []VPt{}, []VPt{}, []VNSet{}}
     if len(nraw) > 0 { names = parse(nraw, VNames{}) }
     // lots as flat arrays: map x, y, width, depth, rotation, floors, programme
     lotx := []float{}
@@ -629,6 +642,61 @@ func main() {
                 lotr = append(lotr, float(l[4]))
                 lotf = append(lotf, l[5])
                 lotp = append(lotp, l[6])
+                z = z + 1
+            }
+            q = q + 1
+        }
+    }
+
+    // street and avenue labels: one per name, at the middle of its longest segment (map metres)
+    stn := []string{}
+    stx := []float{}
+    sty := []float{}
+    stl := []float{}
+    sta := []int{}
+    if len(lraw) > 0 && len(names.settlements) > 0 {
+        ls2 := parse(lraw, VLotFile{}).settlements
+        q := 0
+        for q < len(ls2) && q < len(names.settlements) {
+            nn := len(names.settlements[q].streets.names)
+            bl := make([]float, nn)
+            bx := make([]float, nn)
+            by := make([]float, nn)
+            z := 0
+            for z < len(ls2[q].streets) && z < len(names.settlements[q].streets.of) {
+                k := names.settlements[q].streets.of[z]
+                sg := ls2[q].streets[z]
+                dx := float(sg[2] - sg[0]) / 10.0
+                dy := float(sg[3] - sg[1]) / 10.0
+                ln := sqrt(dx * dx + dy * dy)
+                if k >= 0 && k < nn && ln > bl[k] {
+                    bl[k] = ln
+                    bx[k] = float(sg[0] + sg[2]) / 20.0
+                    by[k] = float(sg[1] + sg[3]) / 20.0
+                }
+                z = z + 1
+            }
+            k2 := 0
+            for k2 < nn {
+                if bl[k2] >= 40.0 {
+                    stn = append(stn, names.settlements[q].streets.names[k2])
+                    stx = append(stx, bx[k2])
+                    sty = append(sty, by[k2])
+                    stl = append(stl, bl[k2])
+                    sta = append(sta, 0)
+                }
+                k2 = k2 + 1
+            }
+            z = 0
+            for z < len(ls2[q].avenues) && z < len(names.settlements[q].avenues) {
+                sg := ls2[q].avenues[z]
+                dx := float(sg[2] - sg[0]) / 10.0
+                dy := float(sg[3] - sg[1]) / 10.0
+                stn = append(stn, names.settlements[q].avenues[z])
+                stx = append(stx, float(sg[0] + sg[2]) / 20.0)
+                sty = append(sty, float(sg[1] + sg[3]) / 20.0)
+                stl = append(stl, sqrt(dx * dx + dy * dy))
+                sta = append(sta, 1)
                 z = z + 1
             }
             q = q + 1
@@ -844,6 +912,19 @@ func main() {
             for rq < len(names.regions) {
                 label(camv, occ, names.regions[rq].x, 3200.0, names.regions[rq].y, names.regions[rq].name, 30, 255, 245, 150, regd, px, py, pz, fx, fy, fz)
                 rq = rq + 1
+            }
+            if py - gh < 900.0 {
+                tq := 0
+                for tq < len(stn) {
+                    tdx := stx[tq] - px
+                    tdz := sty[tq] - pz
+                    if tdx * tdx + tdz * tdz < 640000.0 {
+                        sz2 := 14
+                        if sta[tq] == 1 { sz2 = 18 }
+                        label(camv, occ, stx[tq], ground_at(w, stx[tq], sty[tq]) + 4.0, sty[tq], stn[tq], sz2, 235, 240, 245, 800.0, px, py, pz, fx, fy, fz)
+                    }
+                    tq = tq + 1
+                }
             }
             lk := 0
             for lk < len(names.lakes) {
