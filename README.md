@@ -4,7 +4,7 @@
 
 Worlds for RTS games, from the simulation's point of view. A seeded 50 x 50 km landscape as data (heights in metres, river network, lakes, climate, land cover and tree cover, settlements, roads and bridges), with no pictures, so any engine decides how to draw it. One small native binary, written in machin. Same seed, same bytes.
 
-**Early (0.12).** Terrain, rivers, lakes, climate, land cover, tree cover, settlements, roads and bridges. Plus per-cell nav flags and a candidates file (chokepoints, airfields, resources, start sites) that a game can choose from. Plus building lots (a street grid and lots with a programme and floors per settlement). `terroir pack` and `unpack` make one lossless file per world (3.5 MB for 50 km); `terroir export` writes generic files any engine can read (tiled 16-bit PNG heightmaps with shared edges, PNG masks, GeoJSON). Not yet: organic city layouts, more fitted archetypes. **[Website](https://javimosch.github.io/terroir/)** · See [docs/REALISM.md](docs/REALISM.md) for how it compares with real landscapes, and where it does not.
+**Early (0.13).** Terrain, rivers, lakes, climate, land cover, tree cover, settlements, roads and bridges. Plus per-cell nav flags and a candidates file (chokepoints, airfields, resources, start sites) that a game can choose from. Plus building lots (a street grid and lots with a programme and floors per settlement). `terroir pack` and `unpack` make one lossless file per world (3.5 MB for 50 km); `terroir export` writes generic files any engine can read (tiled 16-bit PNG heightmaps with shared edges, PNG masks, GeoJSON). Not yet: organic city layouts, more fitted archetypes. **[Website](https://javimosch.github.io/terroir/)** · See [docs/REALISM.md](docs/REALISM.md) for how it compares with real landscapes, and where it does not.
 
 ![Highlands, 50 km](docs/highlands-50km.jpg)
 
@@ -17,6 +17,15 @@ Worlds for RTS games, from the simulation's point of view. A seeded 50 x 50 km l
 curl -fsSLO https://github.com/javimosch/terroir/releases/latest/download/terroir-linux-x86_64
 chmod +x terroir-linux-x86_64 && ./terroir-linux-x86_64 install     # puts it in ~/.local/bin; `update` keeps it current
 ```
+
+**Windows** (x86-64, PowerShell; first release 0.13, tested under wine on Linux only, not yet on a real Windows):
+
+```powershell
+curl.exe -fsSLO https://github.com/javimosch/terroir/releases/latest/download/terroir-windows-x86_64.exe
+.\terroir-windows-x86_64.exe install      # copies it to %USERPROFILE%\.local\bin\terroir.exe (add that folder to PATH)
+```
+
+The exe is unsigned, so SmartScreen may warn. On Windows `update --check` works but `update` cannot replace the running exe yet (download the new one), and telemetry is off. The exe links OpenSSL statically (Apache 2.0). macOS: not built (machin cross-compiles to Linux and Windows only).
 
 Or build it: `./build.sh` (needs [machin](https://github.com/javimosch/machin)).
 

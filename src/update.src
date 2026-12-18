@@ -16,10 +16,58 @@ func sq(s) (q) {
     q = "'" + join(split(p, "'"), "'" + bytes_str(from_hex("5c")) + "''") + "'"
 }
 
+// Windows sets OS=Windows_NT for every process (wine too)
+func is_win() (w) { w = env("OS") == "Windows_NT" }
+
+func dq(s) (q) { q = "\"" + s + "\"" }
+
+func asset() (a) {
+    a = "terroir-linux-x86_64"
+    if is_win() { a = "terroir-windows-x86_64.exe" }
+}
+
+// Windows: no exec at all (the runtime's Windows exec writes its output to \tmp, which a real Windows does not have), only the file builtins
+func has_file(path) (y) { y = len(read_file_bytes(path)) > 0 }
+
 func self_path() (p) {
+    if is_win() {
+        p = args()[0]
+        if len(p) < 4 || to_lower(substr(p, len(p) - 4, len(p))) != ".exe" { p = p + ".exe" }
+        // typed without a directory: the current directory comes first on Windows, then every directory of PATH
+        if index(p, ":") < 0 && index(p, "\\") < 0 && index(p, "/") < 0 && !has_file(p) {
+            for _, d := range split(env("PATH"), ";") {
+                if len(d) > 0 && has_file(d + "\\" + p) {
+                    p = d + "\\" + p
+                    break
+                }
+            }
+        }
+        return
+    }
     c, out, e := exec("readlink -f /proc/$PPID/exe")
     p = trim(out)
     if c != 0 || p == "" { p = args()[0] }
+}
+
+// the published sha256 of this platform's binary. Linux asks curl (the tested path); Windows uses the built-in HTTPS client, which follows redirects
+func published_digest() (want, why) {
+    want = ""
+    why = ""
+    if is_win() {
+        st, body, err := http_get(server() + "/" + asset() + ".sha256")
+        if st != 200 || len(trim(body)) < 64 {
+            why = "HTTP " + str(st) + " " + err
+            return
+        }
+        want = substr(trim(body), 0, 64)
+        return
+    }
+    c, out, e := exec("curl -sS -L -f --max-time 30 " + sq(server() + "/" + asset() + ".sha256"))
+    if c != 0 || len(trim(out)) < 64 {
+        why = trim(e)
+        return
+    }
+    want = substr(trim(out), 0, 64)
 }
 
 func server() (u) { u = env_or("TERROIR_SERVER", "https://github.com/javimosch/terroir/releases/latest/download") }
@@ -39,9 +87,8 @@ func cmd_update() {
     only(" --check --force ")
     bin := self_path()
     local := sha256_file(bin)
-    c, out, e := exec("curl -sS -L -f --max-time 30 " + sq(server() + "/terroir-linux-x86_64.sha256"))
-    if c != 0 || len(trim(out)) < 64 { die(100, "cannot read the published checksum: " + trim(e)) }
-    want := substr(trim(out), 0, 64)
+    want, why := published_digest()
+    if want == "" { die(100, "cannot read the published checksum: " + why) }
     if want == local && !flag("force") {
         println("{\"ok\":true,\"updated\":false,\"up_to_date\":true,\"version\":" + json(version()) + "}")
         return
@@ -50,8 +97,9 @@ func cmd_update() {
         println("{\"ok\":true,\"updated\":false,\"up_to_date\":false,\"local\":" + json(substr(local, 0, 12)) + ",\"remote\":" + json(substr(want, 0, 12)) + "}")
         exit(5)
     }
+    if is_win() { die(90, "terroir cannot replace its own running .exe on Windows yet: download " + server() + "/" + asset() + " and put it in place of " + bin) }
     staged := bin + ".new-" + to_hex(rand_bytes(4))
-    c, out, e = exec("curl -sS -L -f --max-time 300 -o " + sq(staged) + " " + sq(server() + "/terroir-linux-x86_64") + " && chmod 755 " + sq(staged))
+    c, out, e := exec("curl -sS -L -f --max-time 300 -o " + sq(staged) + " " + sq(server() + "/" + asset()) + " && chmod 755 " + sq(staged))
     if c != 0 { die(90, "cannot download to " + staged + ": " + trim(e)) }
     if sha256_file(staged) != want {
         remove(staged)
@@ -76,6 +124,7 @@ func cmd_update() {
 
 func prefix_dir() (d) {
     d = env("HOME") + "/.local/bin"
+    if is_win() { d = env("USERPROFILE") + "\\.local\\bin" }
     a := args()
     i := 2
     for i < len(a) {
@@ -94,6 +143,22 @@ func cmd_install() {
     target := dir + "/terroir"
     bin := self_path()
     tmp := target + ".new-" + to_hex(rand_bytes(4))
+    if is_win() {
+        target = dir + "\\terroir.exe"
+        tmp = target + ".new"
+        data := read_file_bytes(bin)
+        if len(data) == 0 { die(90, "cannot read " + bin) }
+        mkdir_all(join(split(dir, "\\"), "/"))
+        if write_file_bytes(tmp, data) < 0 { die(90, "cannot write " + tmp) }
+        remove(target)
+        if rename(tmp, target) != 0 {
+            remove(tmp)
+            die(90, "cannot write " + target + " (is it running?)")
+        }
+        if index(";" + env("PATH") + ";", ";" + dir + ";") < 0 { eprintln("[install] note: " + dir + " is not on PATH") }
+        println("{\"ok\":true,\"installed\":" + json(target) + "}")
+        return
+    }
     c, out, e := exec("mkdir -p " + sq(dir) + " && cp " + sq(bin) + " " + sq(tmp) + " && chmod 755 " + sq(tmp) + " && mv -f " + sq(tmp) + " " + sq(target))
     if c != 0 { die(90, "cannot write " + target + ": " + trim(e)) }
     if index(":" + env("PATH") + ":", ":" + dir + ":") < 0 { eprintln("[install] note: " + dir + " is not on PATH") }
@@ -103,8 +168,14 @@ func cmd_install() {
 func cmd_uninstall() {
     only(" --prefix ")
     target := prefix_dir() + "/terroir"
-    c, out, e := exec("test -f " + sq(target))
-    there := c == 0
+    if is_win() { target = prefix_dir() + "\\terroir.exe" }
+    there := false
+    if is_win() {
+        there = has_file(target)
+    } else {
+        c, out, e := exec("test -f " + sq(target))
+        there = c == 0
+    }
     if there {
         if remove(target) != 0 { die(90, "cannot remove " + target) }
     }

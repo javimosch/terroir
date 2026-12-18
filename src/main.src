@@ -42,7 +42,7 @@ func die(code, msg) {
     exit(code)
 }
 
-func version() (s) { s = "0.12.0" }
+func version() (s) { s = "0.13.0" }
 
 func guide_lines() (t) {
     t = []string{}

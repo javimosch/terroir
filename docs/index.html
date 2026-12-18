@@ -25,8 +25,8 @@ ul.l{padding-left:20px}ul.l li{margin:6px 0}footer{margin:70px 0 36px;font-size:
 </style></head><body><div class="w">
 <header><img src="icon.svg" alt="terroir: contour lines round a massif, a river, a road and a settlement"><div><h1>terroir</h1>
 <p class="lead">A whole strategy-game world from a seed, as data and not pictures: terrain, rivers, climate, forests, cities with named streets and lots, roads and bridges. One lossless file of 3.6 MB for 50 x 50 km, so any engine decides how to draw it.</p>
-<a class="btn" href="https://github.com/javimosch/terroir/releases/latest">Download</a><a class="btn o" href="demo/">Fly over a world</a><a class="btn o" href="https://github.com/javimosch/terroir">GitHub</a></div></header>
-<p class="note"><strong>Early (terroir 0.12.0).</strong> MIT licence. Linux x86-64 only. The terrain is checked against real landscapes (below), the rest is plausible, not measured. One seed makes a world in about 26 seconds on 8 cores.</p>
+<a class="btn" href="https://github.com/javimosch/terroir/releases/latest">Download (Linux, Windows)</a><a class="btn o" href="demo/">Fly over a world</a><a class="btn o" href="https://github.com/javimosch/terroir">GitHub</a></div></header>
+<p class="note"><strong>Early (terroir 0.13.0).</strong> MIT licence. Linux x86-64, and a Windows exe (first release, tested under wine only). The terrain is checked against real landscapes (below), the rest is plausible, not measured. One seed makes a world in about 22 seconds on 8 cores.</p>
 <img class="hero" src="img/hero.jpg" width="1100" height="1100" alt="A 50 km world seen from above: a massif with valleys, rivers, lakes, settlements and roads">
 <p class="cap">Seed 7, <code>terroir gen --archetype highlands --out w --look</code>: hillshade, rivers by order, lakes, roads (orange) and settlements (red). 429 settlements, 1186 km of roads, 308 bridges.</p>
 
@@ -65,7 +65,7 @@ The terrain is 1.52 MB of it: heights are an interpolating pyramid (every other 
 
 <h2>Use</h2>
 <pre><code>curl -fsSLO https://github.com/javimosch/terroir/releases/latest/download/terroir-linux-x86_64
-chmod +x terroir-linux-x86_64 &amp;&amp; ./terroir-linux-x86_64 install
+chmod +x terroir-linux-x86_64 &amp;&amp; ./terroir-linux-x86_64 install     # Windows: terroir-windows-x86_64.exe, then .\terroir-windows-x86_64.exe install
 
 terroir gen --archetype highlands --seed 7 --out w --look   # a world, with a preview
 terroir look w --layer landcover                            # or temp, precip, trees
@@ -89,7 +89,7 @@ terroir guide                                               # every key, as JSON
 <ul class="l"><li>All three archetypes are fitted to real 50 km windows, highlands best and coast worst (its drainage density is about three times the real one); see <a href="https://github.com/javimosch/terroir/blob/main/docs/REALISM.md">docs/REALISM.md</a> for every gap, including drainage density and the faint straight rivers that remain.</li>
 <li>Climate, land cover, settlements, roads and lots are plausibility-checked against published values, not fitted to data.</li>
 <li>Lots are places for buildings, not buildings; streets are straight (no curves yet) and do not join the roads between settlements.</li>
-<li>Linux x86-64 only so far.</li></ul>
+<li>Linux x86-64 and Windows x86-64 (the exe is unsigned, built by cross-compiling and tested under wine, not yet on a real Windows; no macOS build).</li></ul>
 
 <footer>MIT licence. From <a href="https://machin-technologies.intrane.fr/">Machin Technologies</a>, next to <a href="https://javimosch.github.io/bocage/">bocage</a> (trees and rocks) and <a href="https://javimosch.github.io/opengrass/">OpenGrass</a> (grass). Written in <a href="https://github.com/javimosch/machin">machin</a>. Elevation statistics from NASA SRTM (public domain). This page loads nothing from other sites.</footer>
 </div></body></html>

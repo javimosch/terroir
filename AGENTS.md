@@ -17,6 +17,9 @@ terroir: world generation for RTS games as simulation data. machin (MFL), one st
 ```
 Always set `TERROIR_TELEMETRY=0` when testing.
 
+## Windows
+`MACHIN_WIN_OPENSSL=$(tools/fetch-win-openssl.sh) ./build.sh --windows` makes `terroir.exe` (zig cross-compile; the OpenSSL is msys2's ucrt64 package, pinned by sha256). `tests/win.sh` runs it under wine: the same seed gives byte-identical worlds on Linux and Windows, plus pack, export, install and update --check. `release.sh` builds and tests it and attaches it (`NO_WINDOWS=1` skips). On Windows `update.src` uses no `exec` (the runtime's Windows exec writes to `\tmp`), only file builtins, so `update` cannot replace a running exe yet; `OS=Windows_NT` is the platform test.
+
 ## Viewer
 `tools/view/view.src` is the fly-over viewer (machin + raylib FFI, `tools/view/build.sh`). Verify it with `terroir-view W --cam ... --shot FILE.png` (writes the PNG into the working directory) and `--tour 30` for frame times; it needs `DISPLAY=:0`. It is not part of `build.sh` or the release binary. `tools/view/test.sh` checks it with real X input on Xvfb (never on the real display: it would type into your windows).
 

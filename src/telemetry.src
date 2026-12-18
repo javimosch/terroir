@@ -66,7 +66,7 @@ func tel_why() (r) {
     if len(env("GITLAB_CI")) > 0 { r = "CI detected (GitLab CI)"  return }
     if len(env("BUILDKITE")) > 0 { r = "CI detected (Buildkite)"  return }
     d := tel_cfg_dir()
-    if len(d) == 0 { r = "no config directory (HOME unset)"  return }
+    if len(d) == 0 { r = "no config directory (HOME unset; telemetry is not available on Windows yet)"  return }
     if len(read_file(d + "/telemetry-off")) > 0 { r = "disabled by `terroir telemetry --off`" }
 }
 
