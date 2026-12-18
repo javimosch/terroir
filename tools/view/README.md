@@ -24,7 +24,10 @@ What it is not: a renderer. There is no water shading, no trees, no sky beyond a
 `tools/view/test.sh` builds the viewer, makes a small world and drives it on a private virtual display (Xvfb, so your screen is never touched): it renders a frame and checks it is not blank, then sends real X key, wheel and pointer events (python-xlib, XTEST) and reads the camera back through `--state FILE`.
 21 checks (2026-12-18): W, S, A, D, Q, E move the right way; Shift is x8 and Ctrl x40 (measured 8.6 and 40.4); the wheel changes the speed by 1.25 a notch; the mouse turns 0.0025 rad a pixel and the pitch stops short of straight up; O, N, L, H, G and Esc work.
 The test fails when the viewer is wrong: against a build with swapped strafe keys, Shift at x3 and H disabled it reported exactly those three failures.
-Not covered: the feel of the controls on a real mouse and GPU, and the web demo's controls (a browser test with synthetic events would be the next step).
+Not covered: the feel of the controls on a real mouse and GPU.
+
+The web demo has the same kind of test: `NODE_PATH=... node tools/web/test_demo.js` serves `docs/` and drives `demo/index.html` in headless Chrome with Playwright keyboard, wheel, mouse and touch events, reading the camera back through `window.__cam()` (23 checks: movement directions, speeds as metres per simulated second so the slow software renderer does not matter, Shift x8.0 and Ctrl x40.0 exactly, wheel 1.2 a notch, mouse 0.5 rad per 200 px, pitch limit, N, O, T, the two buttons, the touch pad and no console errors or horizontal overflow at 390 px; `--break` serves a copy with three planted bugs and the test reports exactly those three).
+One thing it cannot test: headless Chrome refuses pointer lock, so the mouse check makes the page believe it holds the lock and tests the handler, not the lock request.
 
 ## In the browser
 `docs/demo/index.html` is a WebGL 2 port of the same idea for the project site: `tools/web/bake.py WORLD OUT` bakes a world into 1.8 MB (heights at 64 m, the land-cover preview as the colours, and the names), and the page flies over it with the same controls. It shows terrain, rivers, roads, streets, houses (the lots, as boxes within 3 km), trees (low-poly conifers and broadleaf domes within 1.7 km, scattered per 64 m cell from the baked tree cover) and names; the desktop viewer does not draw trees yet.

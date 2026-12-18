@@ -228,6 +228,8 @@ function ground(x, z) {
 }
 
 // ---- camera ----
+let simT = 0;
+window.__cam = () => ({ T: simT, x: px, y: pz, alt: py - ground(px, pz), yaw, pitch, speed, mode, names, locked: document.pointerLockElement === cv });
 let px, py, pz, yaw = Math.PI, pitch = -0.3, speed = 500, mode = "tour", tourT = 0, names = true;
 const keys = {};
 const SCALE = () => (keys.ControlLeft || keys.ControlRight ? 40 : keys.ShiftLeft || keys.ShiftRight ? 8 : 1);
@@ -290,7 +292,7 @@ function labels(vp, cam, fw) {
 // ---- frame ----
 let last = performance.now(), fps = 60, drawn = 0;
 function frame(now) {
-  const dt = Math.min(0.1, (now - last) / 1000); last = now; fps = fps * 0.95 + (1 / Math.max(dt, 1e-4)) * 0.05;
+  const dt = Math.min(0.1, (now - last) / 1000); last = now; simT += dt; fps = fps * 0.95 + (1 / Math.max(dt, 1e-4)) * 0.05;
   if (mode === "tour") {
     tourT += dt / 110; const a = tourT * Math.PI * 2, r = SIZE * 0.32;
     px = SIZE / 2 + Math.cos(a) * r; pz = SIZE / 2 + Math.sin(a) * r;
