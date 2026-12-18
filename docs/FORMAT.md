@@ -1,5 +1,7 @@
 # World format, version 0 (terroir-0)
 
+What is put on a world and how to draw it (props, trees, fx, distance tiers, presets) is a separate draft: [SCENE.md](SCENE.md).
+
 A world is a folder. Every layer is plain data a renderer or simulation can read; there are no pictures in it. Version 0 is deliberately simple and inspectable;
 the compact format (see SPIKE below) comes next.
 
