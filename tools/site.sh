@@ -12,6 +12,9 @@ jpg $W/preview.png $I/hero.jpg 1100
 for l in landcover precip trees; do $T look $W --layer $l --out /tmp/terroir_site_$l.png >/dev/null; jpg /tmp/terroir_site_$l.png $I/$l.jpg 1100; done
 $T look $W --settlement city --size 900 --out /tmp/terroir_site_city.png >/dev/null; jpg /tmp/terroir_site_city.png $I/city.jpg 900
 $T look $W --settlement town --size 900 --out /tmp/terroir_site_town.png >/dev/null; jpg /tmp/terroir_site_town.png $I/town.jpg 900
+if [ -x tools/view/terroir-view ] && [ -n "$DISPLAY" ]; then
+  (cd /tmp && "$OLDPWD/tools/view/terroir-view" $W --size 1280x720 --cam 25000,48000,5000,180,-14 --shot terroir_site_fly.png >/dev/null 2>&1) && jpg /tmp/terroir_site_fly.png $I/fly.jpg 1100
+fi
 $T stats $W > /tmp/terroir_site_stats.json
 $T pack $W --out /tmp/terroir_site.pack > /tmp/terroir_site_pack.json
 FOLDER=$(cd $W && find . -type f ! -name preview.png -printf '%s\n' | awk '{s+=$1} END {print s}')
