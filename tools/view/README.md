@@ -10,7 +10,7 @@ tools/view/terroir-view w --cam 44480,9500,700,180,-20 --shot look.png    # one 
 tools/view/terroir-view w --tour 30           # a 30 s loop at 3 km/s, prints the frame times as JSON
 ```
 
-Mouse looks, `W A S D` move, `Q`/`E` down and up, `Shift` x8, `Ctrl` x40, the wheel changes the base speed (20 to 6000 m/s), `N` names, `L` lots, `G` stay above the ground, `O` overview from 52 km, `H` help, `Esc` quits.
+Mouse looks, `W A S D` move, `Q`/`E` down and up, `Shift` x8, `Ctrl` x40, the wheel changes the base speed (20 to 6000 m/s), `N` names, `L` lots, `P` props, `G` stay above the ground, `O` overview from 52 km, `H` help, `Esc` quits.
 
 What it draws: terrain in 1 km chunks that get coarser with distance (32, 64, 128, 256, 512 and 1024 m between vertices) with skirts so neighbours never crack; land-cover colours with a fixed light from the north-west baked in;
 rivers (order 2 and up), roads and settlement ground baked into the colours; the lots within 800 m as boxes; names (settlements, peaks, lakes, and regions when you are high) that do not overlap, and street and avenue names when you are under 900 m and within 800 m of them, drawn along their street (never upside down) and fading out with distance.
@@ -19,6 +19,14 @@ Measured on this machine (an integrated GPU, 1280 x 720, 2026-12-18): a 30 s tou
 Not measured: other GPUs, a window larger than 1280 x 720.
 
 What it is not: a renderer. There is no water shading, no trees, no sky beyond a gradient, no fog, and the light is baked, so a ridge does not shade as you turn. Linux and X11 only; it links the system OpenGL, so it is not part of the release binary and is built from source.
+
+## Lots in three tiers
+Lots are grouped in 512 m cells. Within `--mid-range` (default 5 km) a cell is one mesh of its lots' boxes (built as it comes into range, 8 per frame), one draw call per cell; out to `--far-range` (default 30 km) a cell is a single block with the mean height of its lots; beyond that nothing. This replaced drawing up to 2,500 boxes within 800 m: a whole city is now in view. `--state` reports `cells` and `far_blocks`.
+Measured under software OpenGL (Xvfb, a loaded machine): a generated 100 x 100 km world (261,593 lots, 3,000 settlements, made by `terroir gen --size 100 --iterations 6 --settlements dense`: 475 s and 8.9 GB) draws at 350 m, 2.5 km and 9 km with 117-124 cells and 351-1,112 far blocks in view, 145 props near the camera. The viewer needed 4.7 GB to load that world and draw one frame with every chunk built (`--shot`) until the colour bake stopped allocating a table per cell: now 0.6 GB without props and 1.1 GB with the 13 prop models (`TERROIR_VIEW_MEM=1` prints the memory at each stage). Not measured: frame rate on a GPU on that world.
+
+## Props
+A world folder may hold `props.json` and a folder of `.glb` files: `{"models":"props","places":[{"name":"tower","x":9158.0,"y":15700.0,"yaw":30}]}`, with `x`, `y` in map metres (x east, y south, like the lots) and `yaw` in degrees, turned the way the lots are. Each distinct file is loaded once (raylib's own glTF loader) and drawn within `--prop-range` metres (default 500); a lot with a prop on it (within 2 m) is drawn as its box beyond that range and as the prop inside it. `"hide_lots":true` hides the boxes of every settlement that has a prop on a lot, so the props are the city; beyond the range each prop is then drawn as one dark block of its bounding box (up to 4 km), so the skyline stays. A name with no file is skipped with a message. `P` toggles props. raylib's default drawing has no lights, normal maps or emissive, so glowing windows do not glow here: this is the cheap path. `--state` also reports `props` and `props_drawn`.
+Not measured: the cost of a whole city of heavy models on a GPU. A 224 k-triangle tower is too heavy to be a prop (see the lower-detail question).
 
 ## Tested with real input
 `tools/view/test.sh` builds the viewer, makes a small world and drives it on a private virtual display (Xvfb, so your screen is never touched): it renders a frame and checks it is not blank, then sends real X key, wheel and pointer events (python-xlib, XTEST) and reads the camera back through `--state FILE`.
@@ -30,4 +38,4 @@ The web demo has the same kind of test: `NODE_PATH=... node tools/web/test_demo.
 One thing it cannot test: headless Chrome refuses pointer lock, so the mouse check makes the page believe it holds the lock and tests the handler, not the lock request.
 
 ## In the browser
-`docs/demo/index.html` is a WebGL 2 port of the same idea for the project site: `tools/web/bake.py WORLD OUT` bakes a world into 1.8 MB (heights at 64 m, the land-cover preview as the colours, and the names), and the page flies over it with the same controls. It shows terrain, rivers, roads, streets, houses (the lots, as boxes within 3 km), trees (low-poly conifers and broadleaf domes within 1.7 km, scattered per 64 m cell from the baked tree cover) and names; the desktop viewer does not draw trees yet.
+`docs/demo/index.html` is a WebGL 2 port of the same idea for the project site: `tools/web/bake.py WORLD OUT` bakes a world into 1.8 MB (heights at 64 m, the land-cover preview as the colours, and the names), and the page flies over it with the same controls. It shows terrain, rivers, roads, streets, houses (the lots, as boxes within 3 km), street names along their streets, trees (low-poly conifers and broadleaf domes within 1.7 km, scattered per 64 m cell from the baked tree cover) and names; the desktop viewer does not draw trees yet.

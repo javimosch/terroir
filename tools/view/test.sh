@@ -24,3 +24,50 @@ assert abs(ImageStat.Stat(top).mean[2] - ImageStat.Stat(low).mean[2]) > 10, "sky
 print("ok   a 1280x720 frame renders, not blank (stddev %.0f)" % sd)
 P
 python3 test_controls.py "$W/w"
+
+# props: a model on a lot is drawn instead of its box when near, and not when out of range
+python3 - "$W/w" <<'P'
+import json, struct, sys
+w = sys.argv[1]
+lot = json.load(open(w + "/vectors/lots.json"))["settlements"][0]["lots"][0]
+x, y = lot[0] / 10, lot[1] / 10
+pos = [(-4, 0, -4), (4, 0, -4), (4, 12, -4), (-4, 12, -4), (-4, 0, 4), (4, 0, 4), (4, 12, 4), (-4, 12, 4)]
+idx = [0, 3, 2, 0, 2, 1, 4, 5, 6, 4, 6, 7, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5, 3, 7, 6, 3, 6, 2, 0, 1, 5, 0, 5, 4]
+blob = b"".join(struct.pack("<3f", *p) for p in pos) + struct.pack("<%dH" % len(idx), *idx)
+g = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+     "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]}],
+     "materials": [{"pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}}],
+     "accessors": [{"bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3", "min": [-4, 0, -4], "max": [4, 12, 4]},
+                   {"bufferView": 1, "componentType": 5123, "count": len(idx), "type": "SCALAR"}],
+     "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 96}, {"buffer": 0, "byteOffset": 96, "byteLength": len(idx) * 2}],
+     "buffers": [{"byteLength": len(blob)}]}
+js = json.dumps(g).encode(); js += b" " * (-len(js) % 4); blob += b"\0" * (-len(blob) % 4)
+import os
+os.makedirs(w + "/props", exist_ok=True)
+open(w + "/props/cube.glb", "wb").write(struct.pack("<III", 0x46546C67, 2, 28 + len(js) + len(blob)) + struct.pack("<II", len(js), 0x4E4F534A) + js + struct.pack("<II", len(blob), 0x004E4942) + blob)
+json.dump({"models": "props", "places": [{"name": "cube", "x": x, "y": y, "yaw": 30}, {"name": "absent", "x": x + 50, "y": y, "yaw": 0}]}, open(w + "/props.json", "w"))
+open(w + "/cam.txt", "w").write("%d,%d,60,180,-20" % (x, y + 60))
+P
+CAM=$(cat "$W/w/cam.txt")
+for R in 500 0; do
+    (cd "$W" && xvfb-run -a -s "-screen 0 1280x720x24" "$OLDPWD/terroir-view" "$W/w" --size 1280x720 --cam "$CAM" --prop-range $R --shot "p$R.png" --state "s$R.json" >/dev/null 2>&1)
+done
+python3 - "$W/w" <<'P'
+import json, sys
+p = json.load(open(sys.argv[1] + "/props.json")); p["hide_lots"] = True
+json.dump(p, open(sys.argv[1] + "/props.json", "w"))
+P
+(cd "$W" && xvfb-run -a -s "-screen 0 1280x720x24" "$OLDPWD/terroir-view" "$W/w" --size 1280x720 --cam "$CAM" --prop-range 0 --shot "ph.png" >/dev/null 2>&1)
+python3 - "$W" <<'P'
+import json, sys
+from PIL import Image, ImageChops
+w = sys.argv[1]
+near, far = json.load(open(w + "/s500.json")), json.load(open(w + "/s0.json"))
+assert near["props_drawn"] == 1, near
+assert far["props_drawn"] == 0, far
+a, b = Image.open(w + "/p500.png").convert("RGB"), Image.open(w + "/p0.png").convert("RGB")
+assert ImageChops.difference(a, b).getbbox() is not None, "the prop changed nothing in the frame"
+h = Image.open(w + "/ph.png").convert("RGB")
+assert ImageChops.difference(b, h).getbbox() is not None, "hide_lots changed nothing: the settlement boxes are still drawn"
+print("ok   a prop is drawn near (1 drawn, the missing model is skipped), and not beyond --prop-range")
+P

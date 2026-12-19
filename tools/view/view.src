@@ -11,6 +11,7 @@ extern "raylib" {
     cstruct Camera3D { position Vector3 target Vector3 up Vector3 fovy f32 projection i32 }
     cstruct Model {}
     cstruct Font {}
+    cstruct BoundingBox { min Vector3 max Vector3 }
     cstruct Mesh { vertexCount i32 triangleCount i32 vertices ptr colors ptr vaoId u32 vboId ptr }
     cstruct Matrix { m0 f32 m4 f32 m8 f32 m12 f32 m1 f32 m5 f32 m9 f32 m13 f32 m2 f32 m6 f32 m10 f32 m14 f32 m3 f32 m7 f32 m11 f32 m15 f32 }
     fn InitWindow(i32, i32, string)
@@ -45,6 +46,8 @@ extern "raylib" {
     fn TakeScreenshot(string)
     fn UploadMesh(Mesh*, bool)
     fn LoadModelFromMesh(Mesh) Model
+    fn LoadModel(string) Model
+    fn GetModelBoundingBox(Model) BoundingBox
     fn CloseWindow()
 }
 
@@ -104,6 +107,20 @@ type VRoad struct {
 
 type VRoadFile struct {
     roads []VRoad
+}
+
+// props.json next to the world: models placed on the map (x east, y south, in metres; yaw in degrees as the lots are turned)
+type VProp struct {
+    name string
+    x float
+    y float
+    yaw float
+}
+
+type VPropFile struct {
+    models string
+    hide_lots bool
+    places []VProp
 }
 
 type VLotSet struct {
@@ -220,6 +237,10 @@ func line_rgb(w, pts, r, g, b, thick) {
 // the colour of every cell: land cover x a fixed hillshade (sun from the north-west), then rivers, roads and settlement ground over it
 func bake(w, lc, lake, sl, rivers, roads) {
     n := w.n
+    // the colour tables once: a table literal inside lc_r() was a fresh slice for every call, 3.7 GB for a 100 km world
+    tr := []int{28, 40, 240, 128, 150, 40, 74, 58, 128, 126, 196, 86}
+    tg := []int{70, 100, 244, 120, 160, 84, 116, 100, 150, 130, 176, 120}
+    tb := []int{110, 150, 248, 112, 100, 52, 56, 54, 78, 84, 124, 100}
     y := 0
     for y < n {
         x := 0
@@ -241,9 +262,9 @@ func bake(w, lc, lake, sl, rivers, roads) {
             h := hat(w, x, y)
             // a little altitude brightening
             f = f * (0.92 + clampf((h - w.sea) / 4000.0, 0.0, 0.2))
-            poke_u8(w.cbuf, i * 3, clampi(int(float(lc_r(c)) * f), 0, 255))
-            poke_u8(w.cbuf, i * 3 + 1, clampi(int(float(lc_g(c)) * f), 0, 255))
-            poke_u8(w.cbuf, i * 3 + 2, clampi(int(float(lc_b(c)) * f), 0, 255))
+            poke_u8(w.cbuf, i * 3, clampi(int(float(tr[clampi(c, 0, 11)]) * f), 0, 255))
+            poke_u8(w.cbuf, i * 3 + 1, clampi(int(float(tg[clampi(c, 0, 11)]) * f), 0, 255))
+            poke_u8(w.cbuf, i * 3 + 2, clampi(int(float(tb[clampi(c, 0, 11)]) * f), 0, 255))
             x = x + 1
         }
         y = y + 1
@@ -533,6 +554,122 @@ func label(cam, occ, px, py, pz, text, size, r, g, b, maxd, camx, camy, camz, fw
     }
 }
 
+// the boxes of the lots in one map cell as one mesh (top and four sides, no floor), so a whole district is a single draw call
+func build_lot_cell(w, ids, lotx, loty, lotw, lotd, lotr, lotf, lotp, skip) (model, count) {
+    count = 0
+    k := 0
+    for k < len(ids) {
+        if skip[ids[k]] == 0 { count = count + 1 }
+        k = k + 1
+    }
+    model = Model{}
+    if count == 0 { return model, count }
+    nvert := count * 30
+    vbuf := alloc(nvert * 12)
+    cbuf := alloc(nvert * 4)
+    ltr := []int{205, 176, 232, 90, 120, 150, 190, 160, 245, 60}
+    ltg := []int{170, 118, 190, 112, 120, 150, 162, 130, 245, 172}
+    ltb := []int{120, 108, 60, 176, 132, 140, 100, 80, 245, 110}
+    vi := 0
+    k = 0
+    for k < len(ids) {
+        q := ids[k]
+        k = k + 1
+        if skip[q] == 1 { continue }
+        gy := ground_at(w, lotx[q], loty[q])
+        hh := float(lotf[q]) * 3.0 + 1.5
+        hw := lotw[q] * 0.4
+        hd := lotd[q] * 0.4
+        th := 0.0 - lotr[q] * 3.14159265 / 180.0
+        c := cos(th)
+        sn := sin(th)
+        cr := ltr[clampi(lotp[q], 0, 9)]
+        cg := ltg[clampi(lotp[q], 0, 9)]
+        cb := ltb[clampi(lotp[q], 0, 9)]
+        // corners, counter-clockwise from above: x' = x c + z s, z' = -x s + z c
+        ax := lotx[q] + (0.0 - hw) * c + (0.0 - hd) * sn
+        az := loty[q] - (0.0 - hw) * sn + (0.0 - hd) * c
+        bx := lotx[q] + hw * c + (0.0 - hd) * sn
+        bz := loty[q] - hw * sn + (0.0 - hd) * c
+        ex := lotx[q] + hw * c + hd * sn
+        ez := loty[q] - hw * sn + hd * c
+        fx := lotx[q] + (0.0 - hw) * c + hd * sn
+        fz := loty[q] - (0.0 - hw) * sn + hd * c
+        y0 := gy
+        y1 := gy + hh
+        // top
+        vi = put_vert2(vbuf, cbuf, vi, ax, y1, az, cr, cg, cb)
+        vi = put_vert2(vbuf, cbuf, vi, fx, y1, fz, cr, cg, cb)
+        vi = put_vert2(vbuf, cbuf, vi, ex, y1, ez, cr, cg, cb)
+        vi = put_vert2(vbuf, cbuf, vi, ax, y1, az, cr, cg, cb)
+        vi = put_vert2(vbuf, cbuf, vi, ex, y1, ez, cr, cg, cb)
+        vi = put_vert2(vbuf, cbuf, vi, bx, y1, bz, cr, cg, cb)
+        // four sides, darker the more they face away from the light
+        side := 0
+        for side < 4 {
+            x1 := ax
+            z1 := az
+            x2 := bx
+            z2 := bz
+            sh := 0.80
+            if side == 1 {
+                x1 = bx
+                z1 = bz
+                x2 = ex
+                z2 = ez
+                sh = 0.62
+            } else if side == 2 {
+                x1 = ex
+                z1 = ez
+                x2 = fx
+                z2 = fz
+                sh = 0.72
+            } else if side == 3 {
+                x1 = fx
+                z1 = fz
+                x2 = ax
+                z2 = az
+                sh = 0.55
+            }
+            sr := int(float(cr) * sh)
+            sg := int(float(cg) * sh)
+            sb := int(float(cb) * sh)
+            vi = put_vert2(vbuf, cbuf, vi, x1, y0, z1, sr, sg, sb)
+            vi = put_vert2(vbuf, cbuf, vi, x2, y0, z2, sr, sg, sb)
+            vi = put_vert2(vbuf, cbuf, vi, x2, y1, z2, sr, sg, sb)
+            vi = put_vert2(vbuf, cbuf, vi, x1, y0, z1, sr, sg, sb)
+            vi = put_vert2(vbuf, cbuf, vi, x2, y1, z2, sr, sg, sb)
+            vi = put_vert2(vbuf, cbuf, vi, x1, y1, z1, sr, sg, sb)
+            side = side + 1
+        }
+    }
+    mesh := Mesh{nvert, nvert / 3, vbuf, cbuf, 0, 0}
+    UploadMesh(mesh, false)
+    model = LoadModelFromMesh(mesh)
+}
+
+// TERROIR_VIEW_MEM=1 prints the resident memory at stages, to find what a big world costs
+func memline(tag) {
+    if len(env("TERROIR_VIEW_MEM")) == 0 { return }
+    t := read_file("/proc/self/status")
+    k := index(t, "VmRSS:")
+    if k >= 0 { eprintln("mem " + tag + ": " + trim(substr(t, k + 6, k + 24))) }
+}
+
+func lo2(a, b) (r) {
+    r = a
+    if b < a { r = b }
+}
+func hi2(a, b) (r) {
+    r = a
+    if b > a { r = b }
+}
+
+func put_vert2(vbuf, cbuf, vi, x, y, z, r, g, b) (nv) {
+    put_vert(vbuf, cbuf, vi, x, y, z, r, g, b)
+    nv = vi + 1
+}
+
 // a street name drawn along its street (rotated about its centre, never upside down), fading out with distance
 func label_street(cam, occ, font, px, py, pz, ux, uy, text, size, r, g, b, maxd, camx, camy, camz, fwx, fwy, fwz) {
     dx := px - camx
@@ -585,9 +722,9 @@ func label_street(cam, occ, font, px, py, pz, ux, uy, text, size, r, g, b, maxd,
 func main() {
     a := args()
     if len(a) < 2 || a[1] == "--help" || a[1] == "-h" {
-        println("usage: terroir-view WORLD_DIR [--size WxH] [--cam X,Y,ALT,YAW,PITCH] [--shot FILE] [--tour SECONDS] [--state FILE]")
+        println("usage: terroir-view WORLD_DIR [--size WxH] [--cam X,Y,ALT,YAW,PITCH] [--shot FILE] [--tour SECONDS] [--state FILE] [--prop-range M] [--mid-range M] [--far-range M]")
         println("  WORLD_DIR is a folder made by `terroir gen`. Mouse looks, W A S D move, Q E down/up, Shift x8, Ctrl x40, wheel changes the base speed,")
-        println("  N names, L lots, H help, G stay above the ground, O overview, Esc quits. --shot renders one frame to a PNG and exits; --tour flies a loop and prints the frame times.")
+        println("  N names, L lots, P props, H help, G stay above the ground, O overview, Esc quits. --shot renders one frame to a PNG and exits; --tour flies a loop and prints the frame times.")
         return
     }
     dir := a[1]
@@ -602,6 +739,9 @@ func main() {
     cam_a := 0.0
     cam_yaw := 0.0
     cam_pitch := 0.0
+    prop_range0 := 500.0
+    mid_range0 := 5000.0
+    far_range0 := 30000.0
     i := 2
     for i < len(a) {
         if a[i] == "--shot" && i + 1 < len(a) {
@@ -609,6 +749,15 @@ func main() {
             i = i + 1
         } else if a[i] == "--state" && i + 1 < len(a) {
             statef = a[i + 1]
+            i = i + 1
+        } else if a[i] == "--mid-range" && i + 1 < len(a) {
+            mid_range0 = parse_float(a[i + 1])
+            i = i + 1
+        } else if a[i] == "--far-range" && i + 1 < len(a) {
+            far_range0 = parse_float(a[i + 1])
+            i = i + 1
+        } else if a[i] == "--prop-range" && i + 1 < len(a) {
+            prop_range0 = parse_float(a[i + 1])
             i = i + 1
         } else if a[i] == "--tour" && i + 1 < len(a) {
             tour = parse_float(a[i + 1])
@@ -651,6 +800,7 @@ func main() {
         eprintln("cannot read the height layer")
         exit(3)
     }
+    memline("start")
     hb := alloc(m * 2)
     poke_bytes(hb, 0, raw)
     w.hbuf = alloc(m * 4)
@@ -661,6 +811,7 @@ func main() {
         k = k + 1
     }
     free(hb)
+    memline("heights")
     lc := zlib_decompress(read_file_bytes(dir + "/layers/landcover.u8.z"))
     lake := zlib_decompress(read_file_bytes(dir + "/layers/lakes.u8.z"))
     if len(lc) != m || len(lake) != m {
@@ -671,10 +822,13 @@ func main() {
     sl := parse(read_file(dir + "/vectors/settlements.json"), VPtList{}).settlements
     rivers := parse(read_file(dir + "/vectors/rivers.json"), VRiverFile{}).rivers
     roads := parse(read_file(dir + "/vectors/roads.json"), VRoadFile{}).roads
+    memline("parsed settlements, rivers, roads")
     bake(w, lc, lake, sl, rivers, roads)
+    memline("baked colours")
     nraw := read_file(dir + "/vectors/names.json")
     names := VNames{[]VPt{}, []VPt{}, []VPt{}, []VNSet{}}
     if len(nraw) > 0 { names = parse(nraw, VNames{}) }
+    memline("names")
     // lots as flat arrays: map x, y, width, depth, rotation, floors, programme
     lotx := []float{}
     loty := []float{}
@@ -683,6 +837,7 @@ func main() {
     lotr := []float{}
     lotf := []int{}
     lotp := []int{}
+    lots_of := []int{}
     lraw := read_file(dir + "/vectors/lots.json")
     if len(lraw) > 0 {
         ls := parse(lraw, VLotFile{}).settlements
@@ -698,12 +853,14 @@ func main() {
                 lotr = append(lotr, float(l[4]))
                 lotf = append(lotf, l[5])
                 lotp = append(lotp, l[6])
+                lots_of = append(lots_of, q)
                 z = z + 1
             }
             q = q + 1
         }
     }
 
+    memline("lots")
     // street and avenue labels: one per name, at the middle of its longest segment (map metres)
     stn := []string{}
     stx := []float{}
@@ -769,6 +926,7 @@ func main() {
         }
     }
 
+    memline("labels")
     InitWindow(wx, wy, "terroir-view")
     font := GetFontDefault()
     SetTargetFPS(120)
@@ -801,6 +959,120 @@ func main() {
         yaw = cam_yaw * 3.14159265 / 180.0
         pitch = cam_pitch * 3.14159265 / 180.0
     }
+    // props: models from props.json, each file loaded once, drawn near the camera; farther away the lot boxes stand in
+    pmodels := []Model{}
+    pidx := []int{}
+    pname := make(map[string]int)
+    praw := read_file(dir + "/props.json")
+    pf := VPropFile{"props", false, []VProp{}}
+    if len(praw) > 0 { pf = parse(praw, VPropFile{}) }
+    if len(pf.models) == 0 { pf.models = "props" }
+    pi := 0
+    for pi < len(pf.places) {
+        nm0 := pf.places[pi].name
+        if !has(pname, nm0) {
+            mp := dir + "/" + pf.models + "/" + nm0 + ".glb"
+            if file_size(mp) > 0 {
+                pname[nm0] = len(pmodels)
+                pmodels = append(pmodels, LoadModel(mp))
+            } else {
+                println("props: no model " + mp)
+                pname[nm0] = -1
+            }
+        }
+        pidx = append(pidx, pname[nm0])
+        pi = pi + 1
+    }
+    // a lot with a prop on it is drawn as the prop when near, so its box is skipped then
+    lothas := []int{}
+    lq0 := 0
+    for lq0 < len(lotx) {
+        hit := 0
+        pj := 0
+        for pj < len(pf.places) && hit == 0 {
+            if pidx[pj] >= 0 && abs(pf.places[pj].x - lotx[lq0]) < 2.0 && abs(pf.places[pj].y - loty[lq0]) < 2.0 { hit = 1 }
+            pj = pj + 1
+        }
+        lothas = append(lothas, hit)
+        lq0 = lq0 + 1
+    }
+    // settlements that have a prop on one of their lots: with hide_lots their boxes are not drawn at all, so the props are the city
+    set_has := make(map[int]int)
+    lq1 := 0
+    for lq1 < len(lotx) {
+        if lothas[lq1] == 1 { set_has[lots_of[lq1]] = 1 }
+        lq1 = lq1 + 1
+    }
+    // the far stand-in of each model: its bounding box, drawn as one dark block
+    pbw := []float{}
+    pbh := []float{}
+    pbd := []float{}
+    pbc := []float{}
+    pbz := []float{}
+    pk := 0
+    for pk < len(pmodels) {
+        bb := GetModelBoundingBox(pmodels[pk])
+        pbw = append(pbw, bb.max.x - bb.min.x)
+        pbh = append(pbh, bb.max.y - bb.min.y)
+        pbd = append(pbd, bb.max.z - bb.min.z)
+        pbc = append(pbc, (bb.max.x + bb.min.x) / 2.0)
+        pbz = append(pbz, (bb.max.z + bb.min.z) / 2.0)
+        pk = pk + 1
+    }
+    // lots in cells of 512 m: near cells are one mesh each (built as they come into range), far ones are a single block
+    lotskip := []int{}
+    lq2 := 0
+    for lq2 < len(lotx) {
+        sk := lothas[lq2]
+        if pf.hide_lots && has(set_has, lots_of[lq2]) { sk = 1 }
+        lotskip = append(lotskip, sk)
+        lq2 = lq2 + 1
+    }
+    cell_m := 512.0
+    ncell := int(w.size / cell_m) + 1
+    cell_n := make([]int, ncell * ncell)
+    lq3 := 0
+    for lq3 < len(lotx) {
+        cc := clampi(int(lotx[lq3] / cell_m), 0, ncell - 1) + clampi(int(loty[lq3] / cell_m), 0, ncell - 1) * ncell
+        cell_n[cc] = cell_n[cc] + 1
+        lq3 = lq3 + 1
+    }
+    cell_start := make([]int, ncell * ncell + 1)
+    cc2 := 0
+    for cc2 < ncell * ncell {
+        cell_start[cc2 + 1] = cell_start[cc2] + cell_n[cc2]
+        cc2 = cc2 + 1
+    }
+    cell_fill := make([]int, ncell * ncell)
+    cell_ids := make([]int, len(lotx) + 1)
+    lq4 := 0
+    for lq4 < len(lotx) {
+        cc3 := clampi(int(lotx[lq4] / cell_m), 0, ncell - 1) + clampi(int(loty[lq4] / cell_m), 0, ncell - 1) * ncell
+        cell_ids[cell_start[cc3] + cell_fill[cc3]] = lq4
+        cell_fill[cc3] = cell_fill[cc3] + 1
+        lq4 = lq4 + 1
+    }
+    cell_model := make([]int, ncell * ncell)
+    cmodels := []Model{}
+    // per cell, for the far block: footprint box and mean height, filled when first needed (cell_far 1)
+    cell_far := make([]int, ncell * ncell)
+    cf_x0 := make([]float, ncell * ncell)
+    cf_x1 := make([]float, ncell * ncell)
+    cf_z0 := make([]float, ncell * ncell)
+    cf_z1 := make([]float, ncell * ncell)
+    cf_h := make([]float, ncell * ncell)
+    cf_p := make([]int, ncell * ncell)
+    mid_range := mid_range0
+    far_range := far_range0
+    cell_budget := 8
+    if shot != "" { cell_budget = 100000 }
+    cells_drawn := 0
+    far_drawn := 0
+    prop_range := prop_range0
+    stand_range := 4000.0
+    show_props := true
+    pdrawn := 0
+    memline("before the loop")
     speed := 400.0
     show_names := true
     show_lots := true
@@ -841,6 +1113,7 @@ func main() {
             if IsKeyDown(81) { py = py - sp * dt }
             if IsKeyPressed(78) { show_names = !show_names }
             if IsKeyPressed(76) { show_lots = !show_lots }
+            if IsKeyPressed(80) { show_props = !show_props }
             if IsKeyPressed(72) { show_help = !show_help }
             if IsKeyPressed(71) { stay_up = !stay_up }
             if IsKeyPressed(79) {
@@ -927,24 +1200,119 @@ func main() {
             if ex2 * fx + ez2 * fz > 0.0 - 1500.0 || sqrt(ex2 * ex2 + ez2 * ez2) < 1500.0 { DrawModel(models[q3], v3(0.0, 0.0, 0.0), 1.0, col(255, 255, 255)) }
             q3 = q3 + 1
         }
-        if show_lots {
-            lq := 0
-            ndraw := 0
-            for lq < len(lotx) && ndraw < 2500 {
-                ldx := lotx[lq] - px
-                ldz := loty[lq] - pz
-                if ldx * ldx + ldz * ldz < 640000.0 {
-                    gy := ground_at(w, lotx[lq], loty[lq])
-                    hh := float(lotf[lq]) * 3.0 + 1.5
-                    rlPushMatrix()
-                    rlTranslatef(lotx[lq], gy + hh / 2.0, loty[lq])
-                    rlRotatef(0.0 - lotr[lq], 0.0, 1.0, 0.0)
-                    fill := 0.8
-                    DrawCube(v3(0.0, 0.0, 0.0), lotw[lq] * fill, hh, lotd[lq] * fill, col(lot_colour_r(lotp[lq]), lot_colour_g(lotp[lq]), lot_colour_b(lotp[lq])))
-                    rlPopMatrix()
-                    ndraw = ndraw + 1
+        pdrawn = 0
+        if show_props {
+            pq := 0
+            for pq < len(pf.places) {
+                if pidx[pq] >= 0 {
+                    pdx := pf.places[pq].x - px
+                    pdz := pf.places[pq].y - pz
+                    if pdx * pdx + pdz * pdz < prop_range * prop_range {
+                        pgy := ground_at(w, pf.places[pq].x, pf.places[pq].y)
+                        rlPushMatrix()
+                        rlTranslatef(pf.places[pq].x, pgy, pf.places[pq].y)
+                        rlRotatef(0.0 - pf.places[pq].yaw, 0.0, 1.0, 0.0)
+                        DrawModel(pmodels[pidx[pq]], v3(0.0, 0.0, 0.0), 1.0, col(255, 255, 255))
+                        rlPopMatrix()
+                        pdrawn = pdrawn + 1
+                    } else if pf.hide_lots && pdx * pdx + pdz * pdz < stand_range * stand_range {
+                        // beyond the range a hidden lot still has a skyline: the model's box
+                        pgy2 := ground_at(w, pf.places[pq].x, pf.places[pq].y)
+                        bi := pidx[pq]
+                        rlPushMatrix()
+                        rlTranslatef(pf.places[pq].x, pgy2 + pbh[bi] / 2.0, pf.places[pq].y)
+                        rlRotatef(0.0 - pf.places[pq].yaw, 0.0, 1.0, 0.0)
+                        DrawCube(v3(pbc[bi], 0.0, pbz[bi]), pbw[bi], pbh[bi], pbd[bi], col(46, 38, 40))
+                        rlPopMatrix()
+                    }
                 }
-                lq = lq + 1
+                pq = pq + 1
+            }
+        }
+        cells_drawn = 0
+        far_drawn = 0
+        if show_lots {
+            mid2 := mid_range * mid_range
+            far2 := far_range * far_range
+            cmin_x := clampi(int((px - far_range) / cell_m), 0, ncell - 1)
+            cmax_x := clampi(int((px + far_range) / cell_m), 0, ncell - 1)
+            cmin_y := clampi(int((pz - far_range) / cell_m), 0, ncell - 1)
+            cmax_y := clampi(int((pz + far_range) / cell_m), 0, ncell - 1)
+            cbuilt := 0
+            cy := cmin_y
+            for cy <= cmax_y {
+                cx := cmin_x
+                for cx <= cmax_x {
+                    ci := cy * ncell + cx
+                    cx = cx + 1
+                    if cell_n[ci] == 0 { continue }
+                    ccx := (float(ci % ncell) + 0.5) * cell_m
+                    ccz := (float(ci / ncell) + 0.5) * cell_m
+                    cdx := ccx - px
+                    cdz := ccz - pz
+                    cd2 := cdx * cdx + cdz * cdz
+                    if cd2 > far2 { continue }
+                    // behind the camera by more than the cell is wide: not drawn
+                    if cdx * fx + cdz * fz < 0.0 - 900.0 { continue }
+                    if cd2 < mid2 {
+                        if cell_model[ci] == 0 && cbuilt < cell_budget {
+                            cmodel, cnt := build_lot_cell(w, cell_ids[cell_start[ci]:cell_start[ci + 1]], lotx, loty, lotw, lotd, lotr, lotf, lotp, lotskip)
+                            cbuilt = cbuilt + 1
+                            if cnt == 0 {
+                                cell_model[ci] = -1
+                            } else {
+                                cmodels = append(cmodels, cmodel)
+                                cell_model[ci] = len(cmodels)
+                            }
+                        }
+                        if cell_model[ci] > 0 {
+                            DrawModel(cmodels[cell_model[ci] - 1], v3(0.0, 0.0, 0.0), 1.0, col(255, 255, 255))
+                            cells_drawn = cells_drawn + 1
+                        }
+                    } else {
+                        if cell_far[ci] == 0 {
+                            fx0 := 1000000000.0
+                            fx1 := 0.0 - 1000000000.0
+                            fz0 := 1000000000.0
+                            fz1 := 0.0 - 1000000000.0
+                            fh := 0.0
+                            fcount := 0
+                            fk := cell_start[ci]
+                            for fk < cell_start[ci + 1] {
+                                fq := cell_ids[fk]
+                                fk = fk + 1
+                                if lotskip[fq] == 1 { continue }
+                                fx0 = lo2(fx0, lotx[fq] - lotw[fq] * 0.4)
+                                fx1 = hi2(fx1, lotx[fq] + lotw[fq] * 0.4)
+                                fz0 = lo2(fz0, loty[fq] - lotd[fq] * 0.4)
+                                fz1 = hi2(fz1, loty[fq] + lotd[fq] * 0.4)
+                                fh = fh + float(lotf[fq]) * 3.0 + 1.5
+                                if fcount == 0 { cf_p[ci] = lotp[fq] }
+                                fcount = fcount + 1
+                            }
+                            cell_far[ci] = 1
+                            if fcount > 0 {
+                                cf_x0[ci] = fx0
+                                cf_x1[ci] = fx1
+                                cf_z0[ci] = fz0
+                                cf_z1[ci] = fz1
+                                cf_h[ci] = fh / float(fcount)
+                            } else {
+                                cell_far[ci] = 2
+                            }
+                        }
+                        if cell_far[ci] == 1 {
+                            mx := (cf_x0[ci] + cf_x1[ci]) / 2.0
+                            mz := (cf_z0[ci] + cf_z1[ci]) / 2.0
+                            mgy := ground_at(w, mx, mz)
+                            // the block is lower than its tallest house: lots do not fill their cell
+                            bh := cf_h[ci] * 0.8
+                            DrawCube(v3(mx, mgy + bh / 2.0, mz), (cf_x1[ci] - cf_x0[ci]) * 0.9, bh, (cf_z1[ci] - cf_z0[ci]) * 0.9, col(lot_colour_r(cf_p[ci]) * 7 / 10, lot_colour_g(cf_p[ci]) * 7 / 10, lot_colour_b(cf_p[ci]) * 7 / 10))
+                            far_drawn = far_drawn + 1
+                        }
+                    }
+                }
+                cy = cy + 1
             }
         }
         EndMode3D()
@@ -1005,7 +1373,7 @@ func main() {
         if show_help {
             DrawRectangle(0, wy - 96, 760, 96, colt(0, 0, 0, 130))
             DrawText("mouse look   W A S D move   Q / E down / up   Shift x8   Ctrl x40   wheel: base speed", 10, wy - 88, 16, col(255, 255, 255))
-            DrawText("N names   L lots   G stay above ground   O overview from 52 km   H this help   Esc quit", 10, wy - 64, 16, col(255, 255, 255))
+            DrawText("N names   L lots   P props   G stay above ground   O overview from 52 km   H this help   Esc quit", 10, wy - 64, 16, col(255, 255, 255))
             DrawText("a viewer, not a renderer: baked light, no trees. The map is 50 km: Ctrl + W crosses it in about 12 s at the base speed", 10, wy - 40, 16, col(200, 215, 230))
         }
         EndDrawing()
@@ -1018,12 +1386,15 @@ func main() {
             hp := 0
             if show_help { hp = 1 }
             su := 0
+            pt := 0
+            if show_props { pt = 1 }
             if stay_up { su = 1 }
-            write_file(statef, "{\"frame\":" + str(frame) + ",\"x\":" + str(px) + ",\"y\":" + str(pz) + ",\"alt\":" + str(py - gh) + ",\"yaw\":" + str(yaw) + ",\"pitch\":" + str(pitch) + ",\"speed\":" + str(speed) + ",\"names\":" + str(nm) + ",\"lots\":" + str(lt) + ",\"help\":" + str(hp) + ",\"stay_up\":" + str(su) + "}")
+            write_file(statef, "{\"frame\":" + str(frame) + ",\"x\":" + str(px) + ",\"y\":" + str(pz) + ",\"alt\":" + str(py - gh) + ",\"yaw\":" + str(yaw) + ",\"pitch\":" + str(pitch) + ",\"speed\":" + str(speed) + ",\"names\":" + str(nm) + ",\"lots\":" + str(lt) + ",\"help\":" + str(hp) + ",\"stay_up\":" + str(su) + ",\"props\":" + str(pt) + ",\"props_drawn\":" + str(pdrawn) + ",\"cells\":" + str(cells_drawn) + ",\"far_blocks\":" + str(far_drawn) + "}")
         }
         if dt > worst && frame > 5 { worst = dt }
         if frame > 5 { sum_dt = sum_dt + dt }
         frame = frame + 1
+        if frame % 120 == 0 { memline("frame " + str(frame) + " chunks " + str(built) + " cells " + str(len(cmodels))) }
     }
     if shot != "" { TakeScreenshot(shot) }
     CloseWindow()
