@@ -68,6 +68,7 @@ func _init() -> void:
 	var far_m := _lod("far_m", 30000.0)
 	far_range = far_m
 	_load_landcover()
+	_coarse()
 	var props := _props(near_m)
 	_lots(props, mid_m, far_m)
 	cam = Camera3D.new(); cam.far = far_m + 2000.0; cam.fov = 70.0; world3d.add_child(cam); cam.make_current()
@@ -121,25 +122,27 @@ func _load_landcover() -> void:
 	landcover = lraw.decompress(n * n, FileAccess.COMPRESSION_DEFLATE)
 	nch = (n + 31) / 32
 
+const FINE_RANGE := 4500.0   # fine chunks (1 km) exist only this close; beyond it the coarse layer is all there is
+const COARSE_TILE := 256     # cells; the coarse layer is built once for the whole world, one draw call per tile
+const COARSE_STEP := 8
+const COARSE_DROP := 22.0    # the coarse layer sits this far below the true ground, so fine chunks always stand above it
+
 func _level_for(d: float) -> int:
 	if d < 1000.0: return 1
 	if d < 2000.0: return 2
-	if d < 4000.0: return 4
-	if d < 8000.0: return 8
-	if d < 16000.0: return 16
-	return 32
+	return 4
 
 var terrain_mat: StandardMaterial3D
 
-# one chunk of 32 x 32 cells at a step of s cells, with a skirt round the edge
-func _chunk_mesh(cx: int, cy: int, s: int) -> ArrayMesh:
-	var nv := 32 / s + 1
+# a square of size x size cells from cell (x0, y0) at a step of s cells, lowered by yoff, with a skirt round the edge
+func _tile_mesh(x0: int, y0: int, size: int, s: int, yoff: float, drop: float) -> ArrayMesh:
+	var nv := size / s + 1
 	var verts := PackedVector3Array(); var cols := PackedColorArray(); var idx := PackedInt32Array()
 	var light := Vector3(-0.45, 0.78, -0.45).normalized()
 	for j in nv:
 		for i in nv:
-			var ix := clampi(cx * 32 + i * s, 0, n - 1); var iy := clampi(cy * 32 + j * s, 0, n - 1)
-			var h := _h(ix, iy)
+			var ix := clampi(x0 + i * s, 0, n - 1); var iy := clampi(y0 + j * s, 0, n - 1)
+			var h := _h(ix, iy) - yoff
 			verts.append(Vector3((ix + 0.5) * cell, h, (iy + 0.5) * cell))
 			var nx := (_h(ix - s, iy) - _h(ix + s, iy)) / (2.0 * cell * s); var nz := (_h(ix, iy - s) - _h(ix, iy + s)) / (2.0 * cell * s)
 			var nrm := Vector3(nx, 1.0, nz).normalized()
@@ -153,7 +156,6 @@ func _chunk_mesh(cx: int, cy: int, s: int) -> ArrayMesh:
 			var a := j * nv + i; var b := a + 1; var c2 := a + nv; var d := c2 + 1
 			idx.append_array([a, b, c2, b, d, c2])
 	# skirts: each edge vertex gets a copy hanging down, joined to its neighbour's
-	var drop := 24.0 + 14.0 * s
 	var edges := []
 	for k in nv: edges.append(k)
 	for k in nv: edges.append((nv - 1) * nv + k)
@@ -174,22 +176,41 @@ func _chunk_mesh(cx: int, cy: int, s: int) -> ArrayMesh:
 	var mesh := ArrayMesh.new(); mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	return mesh
 
-# build or rebuild the chunks whose level is wrong, nearest first, at most budget of them
-func _stream(budget: int) -> int:
+func _terrain_mat() -> StandardMaterial3D:
 	if terrain_mat == null:
 		terrain_mat = StandardMaterial3D.new(); terrain_mat.vertex_color_use_as_albedo = true
 		terrain_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; terrain_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return terrain_mat
+
+# the coarse layer: tiles of 256 cells at a step of 8, for the whole world, built once
+func _coarse() -> void:
+	var tiles := (n + COARSE_TILE - 1) / COARSE_TILE
+	for ty in tiles:
+		for tx in tiles:
+			var mi := MeshInstance3D.new(); mi.material_override = _terrain_mat()
+			mi.mesh = _tile_mesh(tx * COARSE_TILE, ty * COARSE_TILE, COARSE_TILE, COARSE_STEP, COARSE_DROP, 40.0)
+			world3d.add_child(mi)
+	print("terrain: ", tiles * tiles, " coarse tiles")
+
+# the fine chunks within FINE_RANGE: build or rebuild those whose level is wrong, nearest first (at most budget), free those that left
+func _stream(budget: int) -> int:
 	var todo := []
+	var wanted := {}
 	var cp := Vector2(cam.position.x, cam.position.z)
-	var r := int(far_range / (32.0 * cell)) + 1
-	var ccx := int(cp.x / (32.0 * cell)); var ccy := int(cp.y / (32.0 * cell))
+	var span := 32.0 * cell
+	var r := int(FINE_RANGE / span) + 1
+	var ccx := int(cp.x / span); var ccy := int(cp.y / span)
 	for cy in range(maxi(0, ccy - r), mini(nch, ccy + r + 1)):
 		for cx in range(maxi(0, ccx - r), mini(nch, ccx + r + 1)):
-			var d := cp.distance_to(Vector2((cx + 0.5) * 32.0 * cell, (cy + 0.5) * 32.0 * cell))
-			if d > far_range: continue
-			var want := _level_for(d)
+			var d := cp.distance_to(Vector2((cx + 0.5) * span, (cy + 0.5) * span))
+			if d > FINE_RANGE: continue
 			var key := cy * nch + cx
+			wanted[key] = true
+			var want := _level_for(d)
 			if chunk_lv.get(key, 0) != want: todo.append([d, cx, cy, want])
+	for key in chunk_mi.keys():
+		if not wanted.has(key):
+			chunk_mi[key].queue_free(); chunk_mi.erase(key); chunk_lv.erase(key)
 	todo.sort_custom(func(a, b): return a[0] < b[0])
 	var built := 0
 	for t in todo:
@@ -197,8 +218,8 @@ func _stream(budget: int) -> int:
 		var key: int = t[2] * nch + t[1]
 		var mi: MeshInstance3D = chunk_mi.get(key)
 		if mi == null:
-			mi = MeshInstance3D.new(); mi.material_override = terrain_mat; world3d.add_child(mi); chunk_mi[key] = mi
-		mi.mesh = _chunk_mesh(t[1], t[2], t[3])
+			mi = MeshInstance3D.new(); mi.material_override = _terrain_mat(); world3d.add_child(mi); chunk_mi[key] = mi
+		mi.mesh = _tile_mesh(t[1] * 32, t[2] * 32, 32, t[3], 0.0, 24.0 + 14.0 * t[3])
 		chunk_lv[key] = t[3]
 		built += 1
 	return todo.size() - built
