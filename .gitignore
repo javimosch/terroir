@@ -8,6 +8,6 @@ tools/bin/
 tools/fits/pending/
 tools/view/terroir-view
 tools/view/view.mfl
-tools/view/vendor/
+tools/view/vendor
 terroir.exe
 *.pdb
