@@ -1,8 +1,10 @@
 # terroir Godot reader (draft 0): reads a world folder and its scene.json (docs/SCENE.md) and flies over it.
 #   godot --path tools/godot -s terroir_reader.gd -- WORLD [--preset NAME] [--cam X,Y,ALT,YAW,PITCH] [--shot FILE] [--frames N] [--novsync]
-# Terrain is one mesh at 2 cells a step, lots are one box mesh around the start, props are the world's GLB files placed as in props.json
-# (real models inside lod.near_m, a bounding-box stand-in beyond). Not done: terrain chunks and levels, cell meshes for the lots, trees,
-# rain, texture_max_px, filter. What the file asks for and this does not draw is printed once.
+# Terrain is streamed: 1 km chunks (32 cells) built as the camera comes within lod.far_m, at a step of 1, 2, 4 ... 32 cells by distance, with
+# skirts so levels do not crack. Lots are one box mesh around the map centre, props are the world's GLB files placed as in props.json (real
+# models inside lod.near_m, a bounding-box stand-in beyond). The 3D view is drawn into a SubViewport of render_scale times the window and
+# stretched with the preset's filter (nearest gives the pixel look). Not done: cell meshes for the lots, trees, rain, texture_max_px.
+# What the file asks for and this does not draw is printed once.
 extends SceneTree
 
 var world := ""
@@ -10,6 +12,14 @@ var n := 0
 var cell := 32.0
 var size_m := 0.0
 var heights := PackedFloat32Array()
+var landcover := PackedByteArray()
+var world3d: Node3D
+var sub_vp: SubViewport
+var vp_box: SubViewportContainer
+var chunk_mi := {}
+var chunk_lv := {}
+var nch := 0
+var far_range := 30000.0
 var cam: Camera3D
 var yaw := 0.0
 var pitch := 0.0
@@ -44,21 +54,23 @@ func _init() -> void:
 	var sj = JSON.parse_string(FileAccess.get_file_as_string(world + "/scene.json"))
 	scene = sj if sj != null else {}
 	_load_heights(hmin, hmax)
+	_make_view()
 	var env := _environment()
-	var we := WorldEnvironment.new(); we.environment = env; root.add_child(we)
+	var we := WorldEnvironment.new(); we.environment = env; world3d.add_child(we)
 	var sun := DirectionalLight3D.new()
 	var s = dig(scene, ["fx", "sun"], {})
 	sun.rotation_degrees = Vector3(-float(s.get("elevation", 35.0)), float(s.get("azimuth", 155.0)), 0)
 	var sc = s.get("colour", [1.0, 0.9, 0.8]); sun.light_color = Color(sc[0], sc[1], sc[2])
 	sun.light_energy = float(s.get("energy", 1.0))
-	root.add_child(sun)
+	world3d.add_child(sun)
 	var near_m := _lod("near_m", 500.0)
 	var mid_m := _lod("mid_m", 5000.0)
 	var far_m := _lod("far_m", 30000.0)
-	_terrain()
+	far_range = far_m
+	_load_landcover()
 	var props := _props(near_m)
 	_lots(props, mid_m, far_m)
-	cam = Camera3D.new(); cam.far = far_m + 2000.0; cam.fov = 70.0; root.add_child(cam); cam.make_current()
+	cam = Camera3D.new(); cam.far = far_m + 2000.0; cam.fov = 70.0; world3d.add_child(cam); cam.make_current()
 	var sx := size_m / 2.0; var sy := size_m / 2.0; var alt := 400.0; yaw = 180.0; pitch = -20.0
 	if cam_arg != "":
 		var p := cam_arg.split(",")
@@ -104,35 +116,92 @@ func _ground(x: float, y: float) -> float:
 
 const LC := [[28, 70, 110], [40, 100, 150], [240, 244, 248], [128, 120, 112], [150, 160, 100], [40, 84, 52], [74, 116, 56], [58, 100, 54], [128, 150, 78], [126, 130, 84], [196, 176, 124], [86, 120, 100]]
 
-func _terrain() -> void:
+func _load_landcover() -> void:
 	var lraw := FileAccess.get_file_as_bytes(world + "/layers/landcover.u8.z")
-	var lc := lraw.decompress(n * n, FileAccess.COMPRESSION_DEFLATE)
-	var step := 2
-	var m := n / step
+	landcover = lraw.decompress(n * n, FileAccess.COMPRESSION_DEFLATE)
+	nch = (n + 31) / 32
+
+func _level_for(d: float) -> int:
+	if d < 1000.0: return 1
+	if d < 2000.0: return 2
+	if d < 4000.0: return 4
+	if d < 8000.0: return 8
+	if d < 16000.0: return 16
+	return 32
+
+var terrain_mat: StandardMaterial3D
+
+# one chunk of 32 x 32 cells at a step of s cells, with a skirt round the edge
+func _chunk_mesh(cx: int, cy: int, s: int) -> ArrayMesh:
+	var nv := 32 / s + 1
 	var verts := PackedVector3Array(); var cols := PackedColorArray(); var idx := PackedInt32Array()
-	verts.resize(m * m); cols.resize(m * m)
 	var light := Vector3(-0.45, 0.78, -0.45).normalized()
-	for j in m:
-		for i in m:
-			var ix := i * step; var iy := j * step
+	for j in nv:
+		for i in nv:
+			var ix := clampi(cx * 32 + i * s, 0, n - 1); var iy := clampi(cy * 32 + j * s, 0, n - 1)
 			var h := _h(ix, iy)
-			verts[j * m + i] = Vector3((ix + 0.5) * cell, h, (iy + 0.5) * cell)
-			var nx := (_h(ix - 1, iy) - _h(ix + 1, iy)) / (2.0 * cell); var nz := (_h(ix, iy - 1) - _h(ix, iy + 1)) / (2.0 * cell)
+			verts.append(Vector3((ix + 0.5) * cell, h, (iy + 0.5) * cell))
+			var nx := (_h(ix - s, iy) - _h(ix + s, iy)) / (2.0 * cell * s); var nz := (_h(ix, iy - s) - _h(ix, iy + s)) / (2.0 * cell * s)
 			var nrm := Vector3(nx, 1.0, nz).normalized()
-			var c: Array = LC[clampi(lc[iy * n + ix], 0, 11)]
+			var lcv: int = landcover[iy * n + ix]
+			var c: Array = LC[clampi(lcv, 0, 11)]
 			var f := clampf(0.42 + 0.78 * nrm.dot(light), 0.3, 1.25)
-			if lc[iy * n + ix] <= 1: f = 1.0
-			cols[j * m + i] = Color(c[0] / 255.0 * f, c[1] / 255.0 * f, c[2] / 255.0 * f)
-	for j in m - 1:
-		for i in m - 1:
-			var a := j * m + i; var b := a + 1; var c2 := a + m; var d := c2 + 1
+			if lcv <= 1: f = 1.0
+			cols.append(Color(c[0] / 255.0 * f, c[1] / 255.0 * f, c[2] / 255.0 * f))
+	for j in nv - 1:
+		for i in nv - 1:
+			var a := j * nv + i; var b := a + 1; var c2 := a + nv; var d := c2 + 1
 			idx.append_array([a, b, c2, b, d, c2])
+	# skirts: each edge vertex gets a copy hanging down, joined to its neighbour's
+	var drop := 24.0 + 14.0 * s
+	var edges := []
+	for k in nv: edges.append(k)
+	for k in nv: edges.append((nv - 1) * nv + k)
+	for k in nv: edges.append(k * nv)
+	for k in nv: edges.append(k * nv + nv - 1)
+	var base := verts.size()
+	var pos := {}
+	for e in edges:
+		if not pos.has(e):
+			pos[e] = verts.size()
+			verts.append(verts[e] - Vector3(0, drop, 0)); cols.append(cols[e])
+	for k in nv - 1:
+		for pair in [[k, k + 1], [(nv - 1) * nv + k, (nv - 1) * nv + k + 1], [k * nv, (k + 1) * nv], [k * nv + nv - 1, (k + 1) * nv + nv - 1]]:
+			var p0: int = pair[0]; var p1: int = pair[1]
+			idx.append_array([p0, p1, pos[p0], p1, pos[p1], pos[p0]])
 	var arr := []; arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = verts; arr[Mesh.ARRAY_COLOR] = cols; arr[Mesh.ARRAY_INDEX] = idx
 	var mesh := ArrayMesh.new(); mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	var mat := StandardMaterial3D.new(); mat.vertex_color_use_as_albedo = true; mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var mi := MeshInstance3D.new(); mi.mesh = mesh; mi.material_override = mat; root.add_child(mi)
+	return mesh
+
+# build or rebuild the chunks whose level is wrong, nearest first, at most budget of them
+func _stream(budget: int) -> int:
+	if terrain_mat == null:
+		terrain_mat = StandardMaterial3D.new(); terrain_mat.vertex_color_use_as_albedo = true
+		terrain_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; terrain_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var todo := []
+	var cp := Vector2(cam.position.x, cam.position.z)
+	var r := int(far_range / (32.0 * cell)) + 1
+	var ccx := int(cp.x / (32.0 * cell)); var ccy := int(cp.y / (32.0 * cell))
+	for cy in range(maxi(0, ccy - r), mini(nch, ccy + r + 1)):
+		for cx in range(maxi(0, ccx - r), mini(nch, ccx + r + 1)):
+			var d := cp.distance_to(Vector2((cx + 0.5) * 32.0 * cell, (cy + 0.5) * 32.0 * cell))
+			if d > far_range: continue
+			var want := _level_for(d)
+			var key := cy * nch + cx
+			if chunk_lv.get(key, 0) != want: todo.append([d, cx, cy, want])
+	todo.sort_custom(func(a, b): return a[0] < b[0])
+	var built := 0
+	for t in todo:
+		if built >= budget: break
+		var key: int = t[2] * nch + t[1]
+		var mi: MeshInstance3D = chunk_mi.get(key)
+		if mi == null:
+			mi = MeshInstance3D.new(); mi.material_override = terrain_mat; world3d.add_child(mi); chunk_mi[key] = mi
+		mi.mesh = _chunk_mesh(t[1], t[2], t[3])
+		chunk_lv[key] = t[3]
+		built += 1
+	return todo.size() - built
 
 func _props(near_m: float) -> Dictionary:
 	var covered := {}
@@ -161,13 +230,13 @@ func _props(near_m: float) -> Dictionary:
 		var inst: Node3D = templates[nm].duplicate()
 		inst.position = Vector3(x, g, y); inst.rotation_degrees.y = -float(pl["yaw"])
 		_range(inst, 0.0, near_m)
-		root.add_child(inst)
+		world3d.add_child(inst)
 		var bb: AABB = box_aabb[nm]
 		var bm := MeshInstance3D.new(); var bx := BoxMesh.new(); bx.size = bb.size; bm.mesh = bx; bm.material_override = stand
 		bm.position = Vector3(x, g, y) + Basis(Vector3.UP, deg_to_rad(-float(pl["yaw"]))) * (bb.position + bb.size / 2.0)
 		bm.rotation_degrees.y = -float(pl["yaw"])
 		bm.visibility_range_begin = near_m; bm.visibility_range_end = 4000.0
-		root.add_child(bm)
+		world3d.add_child(bm)
 		covered[Vector2i(int(x / 4.0), int(y / 4.0))] = true
 		count += 1
 	print("props: ", count, " placed, ", templates.size(), " model files")
@@ -218,7 +287,7 @@ func _lots(covered: Dictionary, mid_m: float, far_m: float) -> void:
 	var arr := []; arr.resize(Mesh.ARRAY_MAX); arr[Mesh.ARRAY_VERTEX] = verts; arr[Mesh.ARRAY_COLOR] = cols
 	var mesh := ArrayMesh.new(); mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	var mat := StandardMaterial3D.new(); mat.vertex_color_use_as_albedo = true; mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var mi := MeshInstance3D.new(); mi.mesh = mesh; mi.material_override = mat; root.add_child(mi)
+	var mi := MeshInstance3D.new(); mi.mesh = mesh; mi.material_override = mat; world3d.add_child(mi)
 	print("lots: ", lots, " boxes in one mesh")
 
 func _box(verts: PackedVector3Array, cols: PackedColorArray, x: float, y: float, w: float, d: float, rot: float, floors: int, prog: int) -> void:
@@ -254,13 +323,22 @@ func _environment() -> Environment:
 		env.glow_enabled = false
 	return env
 
+func _make_view() -> void:
+	vp_box = SubViewportContainer.new(); vp_box.stretch = true; vp_box.anchor_right = 1.0; vp_box.anchor_bottom = 1.0
+	sub_vp = SubViewport.new(); vp_box.add_child(sub_vp)
+	world3d = Node3D.new(); sub_vp.add_child(world3d)
+	var layer := CanvasLayer.new(); layer.layer = -1; layer.add_child(vp_box); root.add_child(layer)
+
 func _hud() -> void:
-	var layer := CanvasLayer.new(); label = Label.new(); label.position = Vector2(10, 8)
+	var layer := CanvasLayer.new(); layer.layer = 10; label = Label.new(); label.position = Vector2(10, 8)
 	label.add_theme_color_override("font_color", Color.WHITE); layer.add_child(label); root.add_child(layer)
 
 func _apply_preset(name: String) -> void:
-	var rs = dig(scene, ["presets", name, "render_scale"], 1.0)
-	root.scaling_3d_scale = float(rs)
+	var rs := float(dig(scene, ["presets", name, "render_scale"], 1.0))
+	# the container shrinks the 3D view by a whole number: 1 / render_scale rounded (0.25 draws a quarter of the width and height)
+	vp_box.stretch_shrink = maxi(1, roundi(1.0 / maxf(rs, 0.05)))
+	var f := str(dig(scene, ["presets", name, "filter"], "linear"))
+	vp_box.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if f == "nearest" else CanvasItem.TEXTURE_FILTER_LINEAR
 	preset = name
 
 func _report_skipped() -> void:
@@ -268,7 +346,6 @@ func _report_skipped() -> void:
 	if dig(scene, ["fx", "rain"], null) != null: skipped.append("fx.rain")
 	if dig(scene, ["trees"], null) != null: skipped.append("trees")
 	if dig(scene, ["presets", preset, "texture_max_px"], null) != null: skipped.append("texture_max_px")
-	if dig(scene, ["presets", preset, "filter"], null) != null: skipped.append("filter")
 	if not skipped.is_empty(): printerr("scene.json: not drawn by the Godot reader: " + ", ".join(skipped))
 
 func _on_input(e: InputEvent) -> void:
@@ -285,6 +362,7 @@ func _on_input(e: InputEvent) -> void:
 
 func _tick() -> void:
 	frame += 1
+	var pending := _stream(100000 if frame < 3 or shot != "" else 3)
 	var dt := 1.0 / maxf(1.0, Engine.get_frames_per_second())
 	if shot == "":
 		var sp := speed * (8.0 if Input.is_key_pressed(KEY_SHIFT) else 1.0) * (5.0 if Input.is_key_pressed(KEY_CTRL) else 1.0)
