@@ -71,3 +71,12 @@ What the fits do not do:
 - **steppe**: the relief span is about 380 m against 1325 m in the real window, so it is a gentle plain with the slopes of hills, not the hills themselves. The unseen seeds are noticeably worse than the fit seed (loss 4.5 against 2.8); the bifurcation ratio swings between 2.5 and 5.8.
 - **coast**: drainage density is far too high (0.41 against 0.15, the real coast is karst with few surface rivers) and the hypsometric integral is high. It is the weakest fit; treat it as a plausible coast, not a Dalmatian one.
 - **highlands**: drainage density is still 0.53 against 0.39, and the bifurcation ratio is 2.2-2.9 against 3.4.
+
+## Steppe refit and a coast refit not baked (0.14.0, 2026-12-19)
+The search now scores every candidate on two worlds (the fit seed and another) and averages the losses, and relief span carries 2.5 times the old weight, so the loss is not comparable with the 0.9.0 fits. To compare, the 0.9.0 fits were scored under the new loss on the same three unseen seeds:
+| archetype | loss on unseen seeds, 0.9.0 values | refit | baked |
+|---|---|---|---|
+| steppe (Auvergne hills window) | 5.60 | 4.47 | yes |
+| coast (Dalmatia window, land fraction term left out) | 5.54 | 5.29 | no: a 5% gain is inside the seed-to-seed noise |
+Steppe now: mean slope 7.9-8.5 degrees (target 8.5; was 6.6-7.8), 95th percentile 23-25 (target 20; was 18-19, so a little worse), hypsometric integral 0.34-0.35 (0.30), drainage density 0.57-0.59 (0.48), relief span about 380-450 m against 1325 m in the window (was about 380): the relief is still a third of the real window, the fit could not raise it without raising the slopes above the window's. Default relief 634 m (was 362 m).
+The refit coast parameters are kept in `tools/fits/coast-dalmatia-refit-not-baked.json`. Coast drainage density is still 0.44 against 0.15 (karst), unchanged.
