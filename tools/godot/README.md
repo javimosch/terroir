@@ -1,0 +1,8 @@
+# terroir Godot reader (draft 0)
+
+The second reader of the [scene manifest](../../docs/SCENE.md), after `terroir-view`. One GDScript file that reads a world folder and its `scene.json` and flies over it in Godot 4 with the Compatibility renderer (OpenGL, no Forward+ features). Run: `tools/godot/run.sh WORLD [--preset NAME] [--cam X,Y,ALT,YAW,PITCH] [--shot FILE] [--frames N] [--novsync]`. Needs Godot 4.7 (`GODOT=path` if it is not on PATH). WASD, Q/E, mouse, Shift x8, Ctrl x5, wheel for speed, `1` `2` `3` presets (full, balanced, pixel), Esc.
+
+What it draws: terrain as one mesh at 2 cells a step with the land-cover colours and a baked light; the lots within `lod.mid_m` of the map centre as one box mesh (no cell meshes yet); the props of `props.json` as the world's GLB files, real inside `lod.near_m` (Godot's visibility ranges) and as a dark bounding box out to 4 km; fog, sky colour and sun from `fx`; `render_scale` of the preset. What it does not draw is printed once: rain, trees, `texture_max_px`, `filter`.
+
+Measured on the development laptop (integrated Intel Xe, 1280 x 720, vsync off, 2026-12-19, the fps Godot reports after 400 frames), over the 1 km2 district of 733 buildings (17 models): **109 fps** with the game versions (pignon `--lod 1`, pictures cut to 256 px by `diavolo shrink`) and **59 fps** with the full models. `terroir-view` on the same data: about 120 and about 32 fps. A 20 km world; not measured on the 100 km one.
+Known limits: one terrain mesh, so a 100 km world needs chunks; the lot mesh is built once around the map centre, not around the camera; the stand-ins are boxes of the model bounds; no test harness yet beyond `--shot` and `--frames`.

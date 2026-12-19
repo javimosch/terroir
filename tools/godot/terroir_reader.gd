@@ -1,0 +1,306 @@
+# terroir Godot reader (draft 0): reads a world folder and its scene.json (docs/SCENE.md) and flies over it.
+#   godot --path tools/godot -s terroir_reader.gd -- WORLD [--preset NAME] [--cam X,Y,ALT,YAW,PITCH] [--shot FILE] [--frames N] [--novsync]
+# Terrain is one mesh at 2 cells a step, lots are one box mesh around the start, props are the world's GLB files placed as in props.json
+# (real models inside lod.near_m, a bounding-box stand-in beyond). Not done: terrain chunks and levels, cell meshes for the lots, trees,
+# rain, texture_max_px, filter. What the file asks for and this does not draw is printed once.
+extends SceneTree
+
+var world := ""
+var n := 0
+var cell := 32.0
+var size_m := 0.0
+var heights := PackedFloat32Array()
+var cam: Camera3D
+var yaw := 0.0
+var pitch := 0.0
+var speed := 400.0
+var label: Label
+var shot := ""
+var frames_limit := 0
+var frame := 0
+var captured := false
+var scene := {}
+var preset := "full"
+
+func _init() -> void:
+	var a := OS.get_cmdline_user_args()
+	if a.is_empty():
+		push_error("usage: -- WORLD [--preset NAME] [--cam X,Y,ALT,YAW,PITCH] [--shot FILE] [--frames N]")
+		quit(2); return
+	world = a[0]
+	var cam_arg := ""
+	var i := 1
+	while i < a.size():
+		if a[i] == "--preset" and i + 1 < a.size(): preset = a[i + 1]; i += 1
+		elif a[i] == "--cam" and i + 1 < a.size(): cam_arg = a[i + 1]; i += 1
+		elif a[i] == "--shot" and i + 1 < a.size(): shot = a[i + 1]; i += 1
+		elif a[i] == "--frames" and i + 1 < a.size(): frames_limit = int(a[i + 1]); i += 1
+		elif a[i] == "--novsync": DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED); Engine.max_fps = 0
+		i += 1
+	var wj = JSON.parse_string(FileAccess.get_file_as_string(world + "/world.json"))
+	if wj == null: push_error("no world.json in " + world); quit(3); return
+	n = int(wj["n"]); cell = float(wj["cell_m"]); size_m = float(wj["size_m"])
+	var hmin := float(wj["h_min"]); var hmax := float(wj["h_max"])
+	var sj = JSON.parse_string(FileAccess.get_file_as_string(world + "/scene.json"))
+	scene = sj if sj != null else {}
+	_load_heights(hmin, hmax)
+	var env := _environment()
+	var we := WorldEnvironment.new(); we.environment = env; root.add_child(we)
+	var sun := DirectionalLight3D.new()
+	var s = dig(scene, ["fx", "sun"], {})
+	sun.rotation_degrees = Vector3(-float(s.get("elevation", 35.0)), float(s.get("azimuth", 155.0)), 0)
+	var sc = s.get("colour", [1.0, 0.9, 0.8]); sun.light_color = Color(sc[0], sc[1], sc[2])
+	sun.light_energy = float(s.get("energy", 1.0))
+	root.add_child(sun)
+	var near_m := _lod("near_m", 500.0)
+	var mid_m := _lod("mid_m", 5000.0)
+	var far_m := _lod("far_m", 30000.0)
+	_terrain()
+	var props := _props(near_m)
+	_lots(props, mid_m, far_m)
+	cam = Camera3D.new(); cam.far = far_m + 2000.0; cam.fov = 70.0; root.add_child(cam); cam.make_current()
+	var sx := size_m / 2.0; var sy := size_m / 2.0; var alt := 400.0; yaw = 180.0; pitch = -20.0
+	if cam_arg != "":
+		var p := cam_arg.split(",")
+		if p.size() == 5: sx = float(p[0]); sy = float(p[1]); alt = float(p[2]); yaw = float(p[3]); pitch = float(p[4])
+	cam.position = Vector3(sx, _ground(sx, sy) + alt, sy)
+	cam.rotation_degrees = Vector3(pitch, yaw + 180.0, 0)
+	_hud()
+	_apply_preset(preset)
+	_report_skipped()
+	if shot == "":
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		root.window_input.connect(_on_input)
+	process_frame.connect(_tick)
+
+func dig(d, path: Array, def):
+	var cur = d
+	for k in path:
+		if typeof(cur) == TYPE_DICTIONARY and cur.has(k): cur = cur[k]
+		else: return def
+	return cur
+
+func _lod(key: String, def: float) -> float:
+	var v = dig(scene, ["presets", preset, "lod", key], null)
+	if v == null: v = dig(scene, ["lod", key], def)
+	return float(v)
+
+func _load_heights(hmin: float, hmax: float) -> void:
+	var raw := FileAccess.get_file_as_bytes(world + "/layers/height.u16.z")
+	var bytes := raw.decompress(n * n * 2, FileAccess.COMPRESSION_DEFLATE)
+	heights.resize(n * n)
+	var sc := (hmax - hmin) / 65535.0
+	for k in n * n: heights[k] = hmin + float(bytes.decode_u16(k * 2)) * sc
+
+func _h(ix: int, iy: int) -> float:
+	return heights[clampi(iy, 0, n - 1) * n + clampi(ix, 0, n - 1)]
+
+func _ground(x: float, y: float) -> float:
+	var fx := x / cell - 0.5; var fy := y / cell - 0.5
+	var ix := int(floor(fx)); var iy := int(floor(fy)); var tx := fx - ix; var ty := fy - iy
+	var a := _h(ix, iy) * (1 - tx) + _h(ix + 1, iy) * tx
+	var b := _h(ix, iy + 1) * (1 - tx) + _h(ix + 1, iy + 1) * tx
+	return a * (1 - ty) + b * ty
+
+const LC := [[28, 70, 110], [40, 100, 150], [240, 244, 248], [128, 120, 112], [150, 160, 100], [40, 84, 52], [74, 116, 56], [58, 100, 54], [128, 150, 78], [126, 130, 84], [196, 176, 124], [86, 120, 100]]
+
+func _terrain() -> void:
+	var lraw := FileAccess.get_file_as_bytes(world + "/layers/landcover.u8.z")
+	var lc := lraw.decompress(n * n, FileAccess.COMPRESSION_DEFLATE)
+	var step := 2
+	var m := n / step
+	var verts := PackedVector3Array(); var cols := PackedColorArray(); var idx := PackedInt32Array()
+	verts.resize(m * m); cols.resize(m * m)
+	var light := Vector3(-0.45, 0.78, -0.45).normalized()
+	for j in m:
+		for i in m:
+			var ix := i * step; var iy := j * step
+			var h := _h(ix, iy)
+			verts[j * m + i] = Vector3((ix + 0.5) * cell, h, (iy + 0.5) * cell)
+			var nx := (_h(ix - 1, iy) - _h(ix + 1, iy)) / (2.0 * cell); var nz := (_h(ix, iy - 1) - _h(ix, iy + 1)) / (2.0 * cell)
+			var nrm := Vector3(nx, 1.0, nz).normalized()
+			var c: Array = LC[clampi(lc[iy * n + ix], 0, 11)]
+			var f := clampf(0.42 + 0.78 * nrm.dot(light), 0.3, 1.25)
+			if lc[iy * n + ix] <= 1: f = 1.0
+			cols[j * m + i] = Color(c[0] / 255.0 * f, c[1] / 255.0 * f, c[2] / 255.0 * f)
+	for j in m - 1:
+		for i in m - 1:
+			var a := j * m + i; var b := a + 1; var c2 := a + m; var d := c2 + 1
+			idx.append_array([a, b, c2, b, d, c2])
+	var arr := []; arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts; arr[Mesh.ARRAY_COLOR] = cols; arr[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new(); mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var mat := StandardMaterial3D.new(); mat.vertex_color_use_as_albedo = true; mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mi := MeshInstance3D.new(); mi.mesh = mesh; mi.material_override = mat; root.add_child(mi)
+
+func _props(near_m: float) -> Dictionary:
+	var covered := {}
+	var pj = JSON.parse_string(FileAccess.get_file_as_string(world + "/" + str(dig(scene, ["props", "file"], "props.json"))))
+	if pj == null: return covered
+	var models := str(dig(scene, ["props", "models"], pj.get("models", "props")))
+	var templates := {}
+	var stand := StandardMaterial3D.new(); stand.albedo_color = Color(0.18, 0.15, 0.16); stand.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var box_aabb := {}
+	var count := 0
+	for pl in pj["places"]:
+		var nm: String = pl["name"]
+		if not templates.has(nm):
+			var path := world + "/" + models + "/" + nm + ".glb"
+			if FileAccess.file_exists(path):
+				var doc := GLTFDocument.new(); var st := GLTFState.new()
+				if doc.append_from_file(path, st) == OK:
+					var node: Node3D = doc.generate_scene(st)
+					templates[nm] = node
+					box_aabb[nm] = _aabb(node)
+			if not templates.has(nm):
+				templates[nm] = null; push_error("props: no model " + path)
+		if templates[nm] == null: continue
+		var x := float(pl["x"]); var y := float(pl["y"])
+		var g := _ground(x, y)
+		var inst: Node3D = templates[nm].duplicate()
+		inst.position = Vector3(x, g, y); inst.rotation_degrees.y = -float(pl["yaw"])
+		_range(inst, 0.0, near_m)
+		root.add_child(inst)
+		var bb: AABB = box_aabb[nm]
+		var bm := MeshInstance3D.new(); var bx := BoxMesh.new(); bx.size = bb.size; bm.mesh = bx; bm.material_override = stand
+		bm.position = Vector3(x, g, y) + Basis(Vector3.UP, deg_to_rad(-float(pl["yaw"]))) * (bb.position + bb.size / 2.0)
+		bm.rotation_degrees.y = -float(pl["yaw"])
+		bm.visibility_range_begin = near_m; bm.visibility_range_end = 4000.0
+		root.add_child(bm)
+		covered[Vector2i(int(x / 4.0), int(y / 4.0))] = true
+		count += 1
+	print("props: ", count, " placed, ", templates.size(), " model files")
+	return covered
+
+func _aabb(node: Node) -> AABB:
+	var out := AABB(); var first := true
+	for c in _meshes(node):
+		var t := Transform3D.IDENTITY
+		var cur: Node = c
+		while cur != node and cur != null:
+			t = (cur as Node3D).transform * t
+			cur = cur.get_parent()
+		var a: AABB = t * c.get_aabb()
+		if first: out = a; first = false
+		else: out = out.merge(a)
+	return out
+
+func _meshes(node: Node) -> Array:
+	var r := []
+	if node is MeshInstance3D: r.append(node)
+	for c in node.get_children(): r.append_array(_meshes(c))
+	return r
+
+func _range(node: Node, begin: float, end: float) -> void:
+	if node is GeometryInstance3D:
+		node.visibility_range_begin = begin; node.visibility_range_end = end
+	for c in node.get_children(): _range(c, begin, end)
+
+const PT_R := [205, 176, 232, 90, 120, 150, 190, 160, 245, 60]
+const PT_G := [170, 118, 190, 112, 120, 150, 162, 130, 245, 172]
+const PT_B := [120, 108, 60, 176, 132, 140, 100, 80, 245, 110]
+
+func _lots(covered: Dictionary, mid_m: float, far_m: float) -> void:
+	var lj = JSON.parse_string(FileAccess.get_file_as_string(world + "/vectors/lots.json"))
+	if lj == null: return
+	var verts := PackedVector3Array(); var cols := PackedColorArray()
+	var cx := size_m / 2.0; var cy := size_m / 2.0
+	var lots := 0
+	for st in lj["settlements"]:
+		for l in st["lots"]:
+			var x := float(l[0]) / 10.0; var y := float(l[1]) / 10.0
+			if absf(x - cx) > mid_m or absf(y - cy) > mid_m: continue
+			if covered.has(Vector2i(int(x / 4.0), int(y / 4.0))): continue
+			_box(verts, cols, x, y, float(l[2]) / 10.0, float(l[3]) / 10.0, float(l[4]), int(l[5]), int(l[6]))
+			lots += 1
+	if lots == 0: return
+	var arr := []; arr.resize(Mesh.ARRAY_MAX); arr[Mesh.ARRAY_VERTEX] = verts; arr[Mesh.ARRAY_COLOR] = cols
+	var mesh := ArrayMesh.new(); mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var mat := StandardMaterial3D.new(); mat.vertex_color_use_as_albedo = true; mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mi := MeshInstance3D.new(); mi.mesh = mesh; mi.material_override = mat; root.add_child(mi)
+	print("lots: ", lots, " boxes in one mesh")
+
+func _box(verts: PackedVector3Array, cols: PackedColorArray, x: float, y: float, w: float, d: float, rot: float, floors: int, prog: int) -> void:
+	var gy := _ground(x, y); var hh := floors * 3.0 + 1.5
+	var hw := w * 0.4; var hd := d * 0.4; var th := -deg_to_rad(rot); var c := cos(th); var s := sin(th)
+	var cr: float = PT_R[clampi(prog, 0, 9)] / 255.0
+	var cg: float = PT_G[clampi(prog, 0, 9)] / 255.0
+	var cb: float = PT_B[clampi(prog, 0, 9)] / 255.0
+	var pts := []
+	for q in [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]]:
+		pts.append(Vector2(x + q[0] * c + q[1] * s, y - q[0] * s + q[1] * c))
+	var y1 := gy + hh
+	for t in [0, 3, 2, 0, 2, 1]:
+		verts.append(Vector3(pts[t].x, y1, pts[t].y)); cols.append(Color(cr, cg, cb))
+	var shade := [0.8, 0.62, 0.72, 0.55]
+	for k in 4:
+		var p1: Vector2 = pts[k]; var p2: Vector2 = pts[(k + 1) % 4]; var sh: float = shade[k]
+		var col := Color(cr * sh, cg * sh, cb * sh)
+		for v in [[p1, gy], [p2, gy], [p2, y1], [p1, gy], [p2, y1], [p1, y1]]:
+			verts.append(Vector3(v[0].x, v[1], v[0].y)); cols.append(col)
+
+func _environment() -> Environment:
+	var env := Environment.new()
+	var fog = dig(scene, ["fx", "fog"], null)
+	var sky = dig(scene, ["fx", "sky"], {})
+	var hz = sky.get("horizon", [0.55, 0.65, 0.78])
+	env.background_mode = Environment.BG_COLOR; env.background_color = Color(hz[0], hz[1], hz[2])
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR; env.ambient_light_color = Color(0.45, 0.5, 0.55); env.ambient_light_energy = 0.8
+	if fog != null:
+		var fc = fog.get("colour", [0.2, 0.13, 0.09])
+		env.fog_enabled = true; env.fog_light_color = Color(fc[0], fc[1], fc[2]); env.fog_density = float(fog.get("density", 0.001))
+	if bool(dig(scene, ["fx", "emissive"], true)):
+		env.glow_enabled = false
+	return env
+
+func _hud() -> void:
+	var layer := CanvasLayer.new(); label = Label.new(); label.position = Vector2(10, 8)
+	label.add_theme_color_override("font_color", Color.WHITE); layer.add_child(label); root.add_child(layer)
+
+func _apply_preset(name: String) -> void:
+	var rs = dig(scene, ["presets", name, "render_scale"], 1.0)
+	root.scaling_3d_scale = float(rs)
+	preset = name
+
+func _report_skipped() -> void:
+	var skipped := []
+	if dig(scene, ["fx", "rain"], null) != null: skipped.append("fx.rain")
+	if dig(scene, ["trees"], null) != null: skipped.append("trees")
+	if dig(scene, ["presets", preset, "texture_max_px"], null) != null: skipped.append("texture_max_px")
+	if dig(scene, ["presets", preset, "filter"], null) != null: skipped.append("filter")
+	if not skipped.is_empty(): printerr("scene.json: not drawn by the Godot reader: " + ", ".join(skipped))
+
+func _on_input(e: InputEvent) -> void:
+	if e is InputEventMouseMotion:
+		yaw -= e.relative.x * 0.15; pitch = clampf(pitch - e.relative.y * 0.15, -89.0, 89.0)
+	elif e is InputEventKey and e.pressed and not e.echo:
+		if e.keycode == KEY_ESCAPE: quit()
+		elif e.keycode == KEY_1: _apply_preset("full")
+		elif e.keycode == KEY_2: _apply_preset("balanced")
+		elif e.keycode == KEY_3: _apply_preset("pixel")
+	elif e is InputEventMouseButton and e.pressed:
+		if e.button_index == MOUSE_BUTTON_WHEEL_UP: speed *= 1.25
+		elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN: speed /= 1.25
+
+func _tick() -> void:
+	frame += 1
+	var dt := 1.0 / maxf(1.0, Engine.get_frames_per_second())
+	if shot == "":
+		var sp := speed * (8.0 if Input.is_key_pressed(KEY_SHIFT) else 1.0) * (5.0 if Input.is_key_pressed(KEY_CTRL) else 1.0)
+		var b := cam.global_transform.basis
+		var mv := Vector3.ZERO
+		if Input.is_key_pressed(KEY_W): mv -= b.z
+		if Input.is_key_pressed(KEY_S): mv += b.z
+		if Input.is_key_pressed(KEY_A): mv -= b.x
+		if Input.is_key_pressed(KEY_D): mv += b.x
+		if Input.is_key_pressed(KEY_E): mv += Vector3.UP
+		if Input.is_key_pressed(KEY_Q): mv -= Vector3.UP
+		cam.position += mv * sp * dt
+		cam.rotation_degrees = Vector3(pitch, yaw + 180.0, 0)
+	label.text = "terroir Godot reader   %d fps   preset %s   alt %d m\n1 full  2 balanced  3 pixel   WASD QE   Esc" % [Engine.get_frames_per_second(), preset, int(cam.position.y - _ground(cam.position.x, cam.position.z))]
+	if shot != "" and frame == 20:
+		get_root().get_viewport().get_texture().get_image().save_png(shot)
+	if frames_limit > 0 and frame >= frames_limit:
+		print("fps ", Engine.get_frames_per_second())
+		quit()
