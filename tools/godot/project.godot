@@ -1,0 +1,9 @@
+; terroir Godot reader: a project that only holds the script; run it with run.sh
+config_version=5
+
+[application]
+config/name="terroir-godot"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
