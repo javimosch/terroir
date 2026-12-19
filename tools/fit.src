@@ -54,7 +54,7 @@ func score(js, tg) (loss, summary) {
     si := num(js, ".data.stats.rivers.sinuosity")
     lf := num(js, ".data.stats.land_fraction")
     sp2 := num(js, ".data.stats.rivers.straight_percent")
-    loss = 2.0 * absf(sl - tg.slope) / tg.slope + 1.0 * absf(p9 - tg.p95) / tg.p95 + 1.5 * absf(hi - tg.hi) / 0.08 + 1.0 * absf(de - tg.dens) / tg.dens + 1.0 * absf(hk - tg.hack) / 0.08 + 1.0 * absf(sp - tg.span) / tg.span
+    loss = 2.0 * absf(sl - tg.slope) / tg.slope + 1.0 * absf(p9 - tg.p95) / tg.p95 + 1.5 * absf(hi - tg.hi) / 0.08 + 1.0 * absf(de - tg.dens) / tg.dens + 1.0 * absf(hk - tg.hack) / 0.08 + 2.5 * absf(sp - tg.span) / tg.span
     // a coast has a sea: how much of the map is land
     if tg.land < 0.99 { loss = loss + 1.5 * absf(lf - tg.land) / 0.08 }
     if tg.rb > 0.0 { loss = loss + 0.5 * absf(rb - tg.rb) / 1.5 }
@@ -175,8 +175,8 @@ func main() {
     hi := []float{6000.0, 0.5, 0.25, 8.0, 3.0, 0.6, 2.0, 12.0, 1.3, 3.0, 140.0, 1.0}
     best := []float{4757.97, 0.0634282, 0.121824, 4.0, 2.17618, 0.052206, 0.538184, 7.0, 0.62, 0.578349, 78.0, 0.6}
     if arch == "highlands" { best = []float{3867.8, 0.135002, 0.25, 7.0, 3.0, 0.0305538, 0.538184, 2.0, 0.62, 0.522814, 45.0, 0.6} }
-    if arch == "steppe" { best = []float{450.0, 0.05, 0.2, 4.0, 1.0, 0.18, 0.8, 0.0, 0.62, 1.25, 80.0, 0.4} }
-    if arch == "coast" { best = []float{1200.0, 0.05, 0.2, 4.0, 1.0, 0.18, 0.8, 0.0, 0.62, 1.25, 80.0, 0.4} }
+    if arch == "steppe" { best = []float{362.152, 0.279466, 0.25, 4.0, 2.25257, 0.211015, 1.03483, 0.0, 0.923025, 2.24045, 54.0, 1.0} }
+    if arch == "coast" { best = []float{1478.01, 0.0450381, 0.160258, 2.0, 0.157211, 0.18, 0.754696, 0.0, 0.543086, 3.0, 110.0, 0.25337} }
     base := "TERROIR_TELEMETRY=0 " + sq(bin) + " gen --archetype " + arch + " --size " + size
     tmp := "/tmp/terroir-fit-" + str(now())
     state := 12345
@@ -205,16 +205,20 @@ func main() {
                 k = k + 1
             }
             cands = append(cands, cv)
+            // every candidate is scored on two seeds (the fit seed and another) and the losses are averaged, so the search cannot overfit one world
             cmds = append(cmds, base + " --seed " + str(seed) + flags(cv) + " --out " + sq(tmp + "-" + str(c)) + " ; rm -rf " + sq(tmp + "-" + str(c)))
+            cmds = append(cmds, base + " --seed " + str(seed + 57) + flags(cv) + " --out " + sq(tmp + "-" + str(c) + "b") + " ; rm -rf " + sq(tmp + "-" + str(c) + "b"))
             c = c + 1
         }
         res := run_batch(cmds, tg, jobs)
         c = 0
         for c < pop {
-            if res[c].loss < bs {
-                bs = res[c].loss
+            ml := (res[2 * c].loss + res[2 * c + 1].loss) / 2.0
+            if res[2 * c].loss >= 1000000.0 || res[2 * c + 1].loss >= 1000000.0 { ml = 1000000.0 }
+            if ml < bs {
+                bs = ml
                 best = cands[c]
-                bsum = res[c].summary
+                bsum = res[2 * c].summary
             }
             c = c + 1
         }

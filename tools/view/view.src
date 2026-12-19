@@ -703,7 +703,7 @@ func label_street(cam, occ, font, px, py, pz, ux, uy, text, size, r, g, b, maxd,
                 q = q + 1
             }
             fade := clampf((maxd - d) / (maxd * 0.5), 0.0, 1.0)
-            if free_spot && cnt < 400 && fade > 0.05 {
+            if free_spot && cnt < 70 && fade > 0.05 {
                 poke_i32(occ, 4 + cnt * 16, x0)
                 poke_i32(occ, 8 + cnt * 16, y0)
                 poke_i32(occ, 12 + cnt * 16, int(w))
@@ -711,7 +711,8 @@ func label_street(cam, occ, font, px, py, pz, ux, uy, text, size, r, g, b, maxd,
                 poke_i32(occ, 0, cnt + 1)
                 deg := ang * 57.29578
                 o := Vector2{float(tw) / 2.0, float(size) / 2.0}
-                DrawTextPro(font, text, Vector2{sp.x + 1.0, sp.y + 1.0}, o, deg, float(size), 1.0, colt(0, 0, 0, int(200.0 * fade)))
+                // the shadow only on the big (avenue) names: every rotated text is a draw call, and at street level there are hundreds in view
+                if size >= 18 { DrawTextPro(font, text, Vector2{sp.x + 1.0, sp.y + 1.0}, o, deg, float(size), 1.0, colt(0, 0, 0, int(200.0 * fade))) }
                 DrawTextPro(font, text, Vector2{sp.x, sp.y}, o, deg, float(size), 1.0, colt(r, g, b, int(255.0 * fade)))
             }
         }

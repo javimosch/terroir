@@ -331,14 +331,14 @@ func default_knob(arch, name) (v) {
     }
     if name == "erosion" { v = 0.279466 }
     if name == "diffusion" { v = 0.25 }
-    if name == "passes" { v = 4.0 }
-    if name == "rolling" { v = 2.25257 }
-    if name == "jitter" { v = 0.211015 }
-    if name == "talus" { v = 1.03483 }
+    if name == "passes" { v = 3.0 }
+    if name == "rolling" { v = 1.92223 }
+    if name == "jitter" { v = 0.485855 }
+    if name == "talus" { v = 0.769878 }
     if name == "thermal" { v = 0.0 }
-    if name == "massif" { v = 0.923025 }
-    if name == "shape" { v = 2.24045 }
-    if name == "iterations" { v = 54.0 }
+    if name == "massif" { v = 1.3 }
+    if name == "shape" { v = 3.0 }
+    if name == "iterations" { v = 60.0 }
     if name == "rejitter" { v = 1.0 }
 }
 

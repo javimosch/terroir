@@ -42,7 +42,7 @@ func die(code, msg) {
     exit(code)
 }
 
-func version() (s) { s = "0.13.0" }
+func version() (s) { s = "0.14.0" }
 
 func guide_lines() (t) {
     t = []string{}
@@ -310,7 +310,7 @@ func cmd_gen(a) {
     if relief == 0.0 {
         relief = 3623.3
         if arch == "coast" { relief = 1478.0 }
-        if arch == "steppe" { relief = 362.2 }
+        if arch == "steppe" { relief = 634.0 }
     }
     if relief < 50.0 || relief > 6000.0 { die(85, "--relief is 50..6000 m") }
     // the realism knobs: 0 means the archetype's own value (fitted to real landscapes, see docs/REALISM.md)
