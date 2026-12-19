@@ -656,6 +656,26 @@ func memline(tag) {
     if k >= 0 { eprintln("mem " + tag + ": " + trim(substr(t, k + 6, k + 24))) }
 }
 
+// a number from scene.json: the chosen preset first, then the top level, then def
+func scene_num(scene, preset, path, def) (v) {
+    v = def
+    t, e := json_get(scene, ".presets." + preset + path)
+    if len(e) == 0 && len(t) > 0 {
+        v = parse_float(t)
+        return v
+    }
+    t2, e2 := json_get(scene, path)
+    if len(e2) == 0 && len(t2) > 0 { v = parse_float(t2) }
+}
+
+// a string or number from scene.json as text, "" when absent
+func jstr(js, path) (v) {
+    t, e := json_get(js, path)
+    v = ""
+    if len(e) == 0 { v = trim(t) }
+    if len(v) >= 2 && substr(v, 0, 1) == "\"" { v = substr(v, 1, len(v) - 1) }
+}
+
 func lo2(a, b) (r) {
     r = a
     if b < a { r = b }
@@ -722,7 +742,7 @@ func label_street(cam, occ, font, px, py, pz, ux, uy, text, size, r, g, b, maxd,
 func main() {
     a := args()
     if len(a) < 2 || a[1] == "--help" || a[1] == "-h" {
-        println("usage: terroir-view WORLD_DIR [--size WxH] [--cam X,Y,ALT,YAW,PITCH] [--shot FILE] [--tour SECONDS] [--state FILE] [--prop-range M] [--mid-range M] [--far-range M]")
+        println("usage: terroir-view WORLD_DIR [--size WxH] [--cam X,Y,ALT,YAW,PITCH] [--shot FILE] [--tour SECONDS] [--state FILE] [--prop-range M] [--mid-range M] [--far-range M] [--preset NAME]")
         println("  WORLD_DIR is a folder made by `terroir gen`. Mouse looks, W A S D move, Q E down/up, Shift x8, Ctrl x40, wheel changes the base speed,")
         println("  N names, L lots, P props, H help, G stay above the ground, O overview, Esc quits. --shot renders one frame to a PNG and exits; --tour flies a loop and prints the frame times.")
         return
@@ -739,9 +759,11 @@ func main() {
     cam_a := 0.0
     cam_yaw := 0.0
     cam_pitch := 0.0
-    prop_range0 := 500.0
-    mid_range0 := 5000.0
-    far_range0 := 30000.0
+    // flags win over the preset, the preset over scene.json, scene.json over these defaults (a negative number means not given)
+    prop_range0 := 0.0 - 1.0
+    mid_range0 := 0.0 - 1.0
+    far_range0 := 0.0 - 1.0
+    preset := "full"
     i := 2
     for i < len(a) {
         if a[i] == "--shot" && i + 1 < len(a) {
@@ -749,6 +771,9 @@ func main() {
             i = i + 1
         } else if a[i] == "--state" && i + 1 < len(a) {
             statef = a[i + 1]
+            i = i + 1
+        } else if a[i] == "--preset" && i + 1 < len(a) {
+            preset = a[i + 1]
             i = i + 1
         } else if a[i] == "--mid-range" && i + 1 < len(a) {
             mid_range0 = parse_float(a[i + 1])
@@ -792,6 +817,28 @@ func main() {
         exit(3)
     }
     w := VW{int(jf(wj, ".n")), jf(wj, ".cell_m"), jf(wj, ".size_m"), jf(wj, ".sea"), 0, 0, 0, 0}
+    // scene.json (docs/SCENE.md): distances and presets. What this viewer does not draw is said once on stderr.
+    scene := read_file(dir + "/scene.json")
+    if len(scene) > 0 {
+        if !json_valid(scene) {
+            eprintln("scene.json is not valid JSON: ignored")
+            scene = ""
+        } else if jstr(scene, ".format") != "terroir-scene-0" {
+            eprintln("scene.json: format is not terroir-scene-0, read anyway")
+        }
+    }
+    if len(scene) > 0 {
+        skipped := []string{}
+        if len(jstr(scene, ".fx.fog.density")) > 0 || len(jstr(scene, ".fx.sun.energy")) > 0 || len(jstr(scene, ".fx.rain.intensity")) > 0 { skipped = append(skipped, "fx") }
+        if len(jstr(scene, ".trees.range_m")) > 0 || len(jstr(scene, ".trees.max_per_cell")) > 0 { skipped = append(skipped, "trees") }
+        if len(jstr(scene, ".presets." + preset + ".render_scale")) > 0 { skipped = append(skipped, "render_scale") }
+        if len(jstr(scene, ".presets." + preset + ".texture_max_px")) > 0 { skipped = append(skipped, "texture_max_px") }
+        if len(jstr(scene, ".presets." + preset + ".filter")) > 0 { skipped = append(skipped, "filter") }
+        if len(skipped) > 0 { eprintln("scene.json: not drawn by terroir-view: " + join(skipped, ", ")) }
+    }
+    if prop_range0 < 0.0 { prop_range0 = scene_num(scene, preset, ".lod.near_m", 500.0) }
+    if mid_range0 < 0.0 { mid_range0 = scene_num(scene, preset, ".lod.mid_m", 5000.0) }
+    if far_range0 < 0.0 { far_range0 = scene_num(scene, preset, ".lod.far_m", 30000.0) }
     hmin := jf(wj, ".h_min")
     hmax := jf(wj, ".h_max")
     m := w.n * w.n
@@ -963,9 +1010,14 @@ func main() {
     pmodels := []Model{}
     pidx := []int{}
     pname := make(map[string]int)
-    praw := read_file(dir + "/props.json")
+    pfile := jstr(scene, ".props.file")
+    if len(pfile) == 0 { pfile = "props.json" }
+    praw := read_file(dir + "/" + pfile)
     pf := VPropFile{"props", false, []VProp{}}
     if len(praw) > 0 { pf = parse(praw, VPropFile{}) }
+    if len(jstr(scene, ".props.models")) > 0 { pf.models = jstr(scene, ".props.models") }
+    if jstr(scene, ".props.hide_lots") == "true" { pf.hide_lots = true }
+    if jstr(scene, ".props.hide_lots") == "false" { pf.hide_lots = false }
     if len(pf.models) == 0 { pf.models = "props" }
     pi := 0
     for pi < len(pf.places) {
@@ -1119,7 +1171,7 @@ func main() {
             if IsKeyPressed(79) {
                 px = w.size / 2.0
                 pz = w.size / 2.0
-                py = 52000.0
+                py = w.size * 1.04
                 pitch = 0.0 - 1.45
             }
         }
@@ -1215,8 +1267,8 @@ func main() {
                         DrawModel(pmodels[pidx[pq]], v3(0.0, 0.0, 0.0), 1.0, col(255, 255, 255))
                         rlPopMatrix()
                         pdrawn = pdrawn + 1
-                    } else if pf.hide_lots && pdx * pdx + pdz * pdz < stand_range * stand_range {
-                        // beyond the range a hidden lot still has a skyline: the model's box
+                    } else if pdx * pdx + pdz * pdz < stand_range * stand_range {
+                        // beyond the range a lot with a prop is not drawn as a box (its cell skips it), so the prop stands in as its bounding box
                         pgy2 := ground_at(w, pf.places[pq].x, pf.places[pq].y)
                         bi := pidx[pq]
                         rlPushMatrix()
@@ -1373,12 +1425,12 @@ func main() {
         if show_help {
             DrawRectangle(0, wy - 96, 760, 96, colt(0, 0, 0, 130))
             DrawText("mouse look   W A S D move   Q / E down / up   Shift x8   Ctrl x40   wheel: base speed", 10, wy - 88, 16, col(255, 255, 255))
-            DrawText("N names   L lots   P props   G stay above ground   O overview from 52 km   H this help   Esc quit", 10, wy - 64, 16, col(255, 255, 255))
+            DrawText("N names   L lots   P props   G stay above ground   O overview of the whole map   H this help   Esc quit", 10, wy - 64, 16, col(255, 255, 255))
             DrawText("a viewer, not a renderer: baked light, no trees. The map is 50 km: Ctrl + W crosses it in about 12 s at the base speed", 10, wy - 40, 16, col(200, 215, 230))
         }
         EndDrawing()
-        // --state FILE: the camera and the toggles, rewritten every 5 frames, so a script can check what real key and mouse input did
-        if len(statef) > 0 && frame % 5 == 0 {
+        // --state FILE: the camera and the toggles, rewritten every frame, so a script can check what real key and mouse input did
+        if len(statef) > 0 {
             nm := 0
             if show_names { nm = 1 }
             lt := 0

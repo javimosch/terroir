@@ -85,7 +85,7 @@ try:
     # speed modifiers over the same time
     tap(XK.XK_o); time.sleep(0.2)   # overview: from 52 km, so nothing clamps against the ground
     ov = wait_frames()
-    check("O jumps to the overview", ov["alt"] > 30000 and ov["pitch"] < -1.3, "alt %.0f pitch %.2f" % (ov["alt"], ov["pitch"]))
+    check("O jumps to the overview", ov["alt"] > 0.9 * json.load(open(os.path.join(world, "world.json")))["size_m"] and ov["pitch"] < -1.3, "alt %.0f pitch %.2f" % (ov["alt"], ov["pitch"]))
     a, b, t1 = hold([XK.XK_a], 0.5); base = move(a, b) / t1
     a, b, t2 = hold([XK.XK_Shift_L, XK.XK_a], 0.5); fast = move(a, b) / t2
     a, b, t3 = hold([XK.XK_Control_L, XK.XK_a], 0.4); ludicrous = move(a, b) / t3
