@@ -1266,8 +1266,8 @@ func main() {
                         DrawModel(pmodels[pidx[pq]], v3(0.0, 0.0, 0.0), 1.0, col(255, 255, 255))
                         rlPopMatrix()
                         pdrawn = pdrawn + 1
-                    } else if pf.hide_lots && pdx * pdx + pdz * pdz < stand_range * stand_range {
-                        // beyond the range a hidden lot still has a skyline: the model's box
+                    } else if pdx * pdx + pdz * pdz < stand_range * stand_range {
+                        // beyond the range a lot with a prop is not drawn as a box (its cell skips it), so the prop stands in as its bounding box
                         pgy2 := ground_at(w, pf.places[pq].x, pf.places[pq].y)
                         bi := pidx[pq]
                         rlPushMatrix()

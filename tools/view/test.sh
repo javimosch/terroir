@@ -94,3 +94,20 @@ VIEWER="$PWD/terroir-view"
 SAID=$(cd "$W" && xvfb-run -a -s "-screen 0 1280x720x24" "$VIEWER" "$W/w" --size 1280x720 --cam "$CAM" --preset close --shot "sc2.png" 2>&1 || true)
 echo "$SAID" | grep -q "not drawn by terroir-view: fx, render_scale" || { echo "FAIL the viewer did not say what it skipped:"; echo "[$SAID]" | head -8; exit 1; }
 echo "ok   the viewer says what it did not draw (fx, render_scale)"
+
+# beyond the range a prop still stands in as its bounding box (its lot is not drawn as a box): a world with the prop differs from one without it
+python3 - "$W/w" <<'P'
+import json, sys
+j = json.load(open(sys.argv[1] + "/scene.json")); j["lod"] = {"near_m": 0}; json.dump(j, open(sys.argv[1] + "/scene.json", "w"))
+p = json.load(open(sys.argv[1] + "/props.json")); p["hide_lots"] = False; json.dump(p, open(sys.argv[1] + "/props.json", "w"))
+P
+(cd "$W" && xvfb-run -a -s "-screen 0 1280x720x24" "$VIEWER" "$W/w" --size 1280x720 --cam "$CAM" --shot "st_with.png" >/dev/null 2>&1)
+mv "$W/w/props.json" "$W/w/props.off"
+(cd "$W" && xvfb-run -a -s "-screen 0 1280x720x24" "$VIEWER" "$W/w" --size 1280x720 --cam "$CAM" --shot "st_without.png" >/dev/null 2>&1)
+python3 - "$W" <<'P'
+import sys
+from PIL import Image, ImageChops
+a, b = Image.open(sys.argv[1] + "/st_with.png").convert("RGB"), Image.open(sys.argv[1] + "/st_without.png").convert("RGB")
+assert ImageChops.difference(a, b).getbbox() is not None, "beyond range the prop left a hole: no stand-in was drawn"
+print("ok   beyond the range a prop stands in as a block, so its lot is not a hole")
+P
