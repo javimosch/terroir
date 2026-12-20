@@ -247,24 +247,34 @@ func place_settlements(n4, cell4, seed, plan, s_flat, s_city, s_town, s_vill, ce
     counts := []int{plan.city, plan.towns, plan.villages, plan.hamlets}
     src := []int{s_city, s_town, s_vill, s_flat}
     popidx := 0
+    usednames := make(map[string]int)
     k := 0
+    // the candidates of one tier in a heap, best first (a scan of the whole map per settlement is quadratic
+    // in the area: 100 km worlds spent minutes here). Cells a placed settlement blocks are skipped when they surface.
+    hp := hp_new(n4 * n4)
     for k < 4 {
         placed := 0
+        poke_i64(hp, 0, 0)
+        i := 0
+        for i < n4 * n4 {
+            if peek_u8(blocked[k], i) == 0 {
+                v := peek_f32(src[k], i * 4)
+                // a little per-cell randomness so equal places do not always lose to the first in scan order
+                v = v * (0.92 + 0.16 * hash2(i % n4, i / n4, seed + 421 + k))
+                if v >= 0.02 { hp_push(hp, 0.0 - v, i) }
+            }
+            i = i + 1
+        }
         for placed < counts[k] {
             best := 0 - 1
             bs := 0.0
-            i := 0
-            for i < n4 * n4 {
-                if peek_u8(blocked[k], i) == 0 {
-                    v := peek_f32(src[k], i * 4)
-                    // a little per-cell randomness so equal places do not always lose to the first in scan order
-                    v = v * (0.92 + 0.16 * hash2(i % n4, i / n4, seed + 421 + k))
-                    if v > bs {
-                        bs = v
-                        best = i
-                    }
+            for peek_i64(hp, 0) > 0 {
+                c, key := hp_pop(hp)
+                if peek_u8(blocked[k], c) == 0 {
+                    best = c
+                    bs = 0.0 - key
+                    break
                 }
-                i = i + 1
             }
             if best < 0 || bs < 0.02 { break }
             cx := best % n4
@@ -273,7 +283,7 @@ func place_settlements(n4, cell4, seed, plan, s_flat, s_city, s_town, s_vill, ce
             if k == 0 { pop = 60000 + int(hash2(popidx, 5, seed + 431) * 60000.0) }
             if k == 1 { pop = int(14000.0 / pow(float(placed + 1), 0.8) * (0.8 + 0.4 * hash2(popidx, 5, seed + 431))) }
             if k == 2 { pop = 350 + int(hash2(popidx, 5, seed + 431) * 1200.0) }
-            list = append(list, Settle{name: unique_settle_name(seed, popidx, list), kind: kind_name(k), x: (float(cx) + 0.5) * cell4, y: (float(cy) + 0.5) * cell4, pop: pop, r: kind_radius_m(k, pop)})
+            list = append(list, Settle{name: unique_settle_name(seed, popidx, usednames), kind: kind_name(k), x: (float(cx) + 0.5) * cell4, y: (float(cy) + 0.5) * cell4, pop: pop, r: kind_radius_m(k, pop)})
             cells = append(cells, best)
             popidx = popidx + 1
             j := k
@@ -285,6 +295,7 @@ func place_settlements(n4, cell4, seed, plan, s_flat, s_city, s_town, s_vill, ce
         }
         k = k + 1
     }
+    free(hp)
     for _, b := range blocked { free(b) }
 }
 
@@ -303,16 +314,14 @@ func road_cost(sl, cls, rv, wt, onroad) (c) {
 
 // A* between two coarse cells over the cost grid. Returns the path as cell indices, source first, empty when there is none.
 // cost: f32 per cell; g, parent: scratch
-func astar(n4, cost, road, src, dst, g, parent, closed) (path) {
+// g starts at 1e9 and closed at 0 everywhere (the caller sets them once); the cells a search touched are
+// listed in tl (count at byte 0, cells from byte 4) and put back at the end, so a search costs what it
+// explores, not the size of the map. hp is a heap buffer of hp_new(n4 * n4 * 4), reused by every search.
+func astar(n4, cost, road, src, dst, g, parent, closed, hp, tl) (path) {
     path = []int{}
-    m := n4 * n4
-    i := 0
-    for i < m {
-        poke_f32(g, i * 4, 1000000000.0)
-        poke_u8(closed, i, 0)
-        i = i + 1
-    }
-    hp := hp_new(m * 4)
+    poke_i64(hp, 0, 0)
+    poke_i32(tl, 0, 1)
+    poke_i32(tl, 4, src)
     poke_f32(g, src * 4, 0.0)
     poke_i32(parent, src * 4, 0 - 1)
     dx0 := dst % n4
@@ -346,6 +355,11 @@ func astar(n4, cost, road, src, dst, g, parent, closed) (path) {
                         if peek_u8(road, nb) > 0 { rc = cn * 0.25 }
                         ng := peek_f32(g, c * 4) + step * 0.5 * (rc + peek_f32(cost, c * 4) * 1.0)
                         if ng < peek_f32(g, nb * 4) {
+                            if peek_f32(g, nb * 4) > 900000000.0 {
+                                tn := peek_i32(tl, 0)
+                                poke_i32(tl, 4 + tn * 4, nb)
+                                poke_i32(tl, 0, tn + 1)
+                            }
                             poke_f32(g, nb * 4, ng)
                             poke_i32(parent, nb * 4, c)
                             hx := float(nx - dx0)
@@ -358,14 +372,23 @@ func astar(n4, cost, road, src, dst, g, parent, closed) (path) {
             d = d + 1
         }
     }
-    free(hp)
-    if !found { return }
     rev := []int{}
-    c := dst
-    for c >= 0 {
-        rev = append(rev, c)
-        c = peek_i32(parent, c * 4)
+    if found {
+        c := dst
+        for c >= 0 {
+            rev = append(rev, c)
+            c = peek_i32(parent, c * 4)
+        }
     }
+    tcount := peek_i32(tl, 0)
+    ti := 0
+    for ti < tcount {
+        tc := peek_i32(tl, 4 + ti * 4)
+        poke_f32(g, tc * 4, 1000000000.0)
+        poke_u8(closed, tc, 0)
+        ti = ti + 1
+    }
+    if !found { return }
     k := len(rev) - 1
     for k >= 0 {
         path = append(path, rev[k])
@@ -633,6 +656,14 @@ func build_network(h, n, cell_m, sea, strahler, isriver, lake, lc, seed, density
     g := alloc(m4 * 4)
     parent := alloc(m4 * 4)
     closed := alloc(m4)
+    hp := hp_new(m4 * 4)
+    tl := alloc(m4 * 4 + 8)
+    ii := 0
+    for ii < m4 {
+        poke_f32(g, ii * 4, 1000000000.0)
+        poke_u8(closed, ii, 0)
+        ii = ii + 1
+    }
     rparts := []string{}
     bparts := []string{}
     km_by := make([]float, 5)
@@ -678,7 +709,7 @@ func build_network(h, n, cell_m, sea, strahler, isriver, lake, lc, seed, density
         inside = inside + 1
         cls := 2
         if list[bi].kind == "city" || list[bj2].kind == "city" { cls = 1 }
-        path := astar(n4, cost, road, cells[bi], cells[bj2], g, parent, closed)
+        path := astar(n4, cost, road, cells[bi], cells[bj2], g, parent, closed, hp, tl)
         if len(path) > 1 {
             js2, kmr, nb2, bj3 := road_json(path, n4, cell4, h4, riv4, cls, road, h, n, cell_m)
             rparts = append(rparts, js2)
@@ -701,6 +732,25 @@ func build_network(h, n, cell_m, sea, strahler, isriver, lake, lc, seed, density
         }
         left := len(pending)
         done := make([]int, ns)
+        // each pending settlement's nearest connected one, kept up to date as settlements join (a full rescan
+        // per pick is cubic in the number of settlements: 100 km worlds took minutes). Ties go to the lowest index.
+        bestd := make([]float, ns)
+        bestb := make([]int, ns)
+        for _, pa := range pending {
+            bestd[pa] = 1000000000.0
+            bestb[pa] = 0 - 1
+            b := 0
+            for b < ns {
+                if connected[b] == 1 && b != pa {
+                    d := dist_cells(cells[pa], cells[b], n4)
+                    if d < bestd[pa] {
+                        bestd[pa] = d
+                        bestb[pa] = b
+                    }
+                }
+                b = b + 1
+            }
+        }
         for left > 0 {
             bi := 0 - 1
             bj2 := 0 - 1
@@ -708,20 +758,10 @@ func build_network(h, n, cell_m, sea, strahler, isriver, lake, lc, seed, density
             a := 0
             for a < len(pending) {
                 pa := pending[a]
-                if done[pa] == 0 {
-                    b := 0
-                    for b < ns {
-                        okb := connected[b] == 1 && b != pa
-                        if okb {
-                            d := dist_cells(cells[pa], cells[b], n4)
-                            if d < bd {
-                                bd = d
-                                bi = pa
-                                bj2 = b
-                            }
-                        }
-                        b = b + 1
-                    }
+                if done[pa] == 0 && bestb[pa] >= 0 && bestd[pa] < bd {
+                    bd = bestd[pa]
+                    bi = pa
+                    bj2 = bestb[pa]
                 }
                 a = a + 1
             }
@@ -729,9 +769,18 @@ func build_network(h, n, cell_m, sea, strahler, isriver, lake, lc, seed, density
             done[bi] = 1
             left = left - 1
             connected[bi] = 1
+            for _, pa := range pending {
+                if done[pa] == 0 {
+                    d := dist_cells(cells[pa], cells[bi], n4)
+                    if d < bestd[pa] || (d == bestd[pa] && bi < bestb[pa]) {
+                        bestd[pa] = d
+                        bestb[pa] = bi
+                    }
+                }
+            }
             cls := 3
             if tier == 3 { cls = 4 }
-            path := astar(n4, cost, road, cells[bi], cells[bj2], g, parent, closed)
+            path := astar(n4, cost, road, cells[bi], cells[bj2], g, parent, closed, hp, tl)
             if len(path) > 1 {
                 js2, kmr, nb2, bj3 := road_json(path, n4, cell4, h4, riv4, cls, road, h, n, cell_m)
                 rparts = append(rparts, js2)

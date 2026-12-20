@@ -37,6 +37,19 @@ func nm_mix(k, salt, seed) (h) {
 }
 
 // a root not yet in `used`
+// the streets of one settlement; the names never need the lots, and parsing them (60 000 small arrays at 50 km) was most of the memory
+type NStreetSet struct {
+    kind string
+    street_w int
+    avenue_w int
+    streets [][]int
+    avenues [][]int
+}
+
+type NStreetFile struct {
+    settlements []NStreetSet
+}
+
 func nm_unique(seed, salt, used) (s) {
     k := 0
     s = nm_root(seed, salt, k)
@@ -49,34 +62,17 @@ func nm_unique(seed, salt, used) (s) {
 }
 
 // a settlement name that no earlier settlement has
-func unique_settle_name(seed, idx, list) (s) {
+func unique_settle_name(seed, idx, used) (s) {
     k := 0
     s = nm_root(seed, 1, idx * 8 + k)
-    taken := true
-    for taken && k < 1600 {
-        taken = false
-        q := 0
-        for q < len(list) {
-            if list[q].name == s { taken = true }
-            q = q + 1
-        }
-        if taken {
-            k = k + 1
-            s = nm_root(seed, 1, idx * 8 + k)
-        }
+    for used[s] != 0 && k < 1600 {
+        k = k + 1
+        s = nm_root(seed, 1, idx * 8 + k)
     }
+    used[s] = 1
 }
 
-func nm_json(items) (s) {
-    s = "["
-    q := 0
-    for q < len(items) {
-        if q > 0 { s = s + "," }
-        s = s + items[q]
-        q = q + 1
-    }
-    s = s + "]"
-}
+func nm_json(items) (s) { s = "[" + join(items, ",") + "]" }
 
 func nm_ptkey(p) (k) { k = str(int(p[0])) + "," + str(int(p[1])) }
 
@@ -388,26 +384,25 @@ func nm_streets(lot, sname, seed, salt) (avs, names, of) {
     }
 }
 
+// joined once: appending to a growing string is quadratic in the garbage it leaves
 func nm_ints(v) (s) {
-    s = "["
+    parts := make([]string, len(v))
     q := 0
     for q < len(v) {
-        if q > 0 { s = s + "," }
-        s = s + str(v[q])
+        parts[q] = str(v[q])
         q = q + 1
     }
-    s = s + "]"
+    s = "[" + join(parts, ",") + "]"
 }
 
 func nm_strs(v) (s) {
-    s = "["
+    parts := make([]string, len(v))
     q := 0
     for q < len(v) {
-        if q > 0 { s = s + "," }
-        s = s + json(v[q])
+        parts[q] = json(v[q])
         q = q + 1
     }
-    s = s + "]"
+    s = "[" + join(parts, ",") + "]"
 }
 
 // regions: the 128 m cells split between the city and the larger towns (nearest first), each named for what its ground is like
@@ -537,7 +532,7 @@ func build_names(dir, w, h) (summary) {
     rv := parse(read_file(dir + "/vectors/rivers.json"), NRiverFile{}).rivers
     rd := parse(read_file(dir + "/vectors/roads.json"), NRoadFile{}).roads
     br := parse(read_file(dir + "/vectors/bridges.json"), BridgeList{}).bridges
-    lf := parse(read_file(dir + "/vectors/lots.json"), LotFile{}).settlements
+    lf := parse(read_file(dir + "/vectors/lots.json"), NStreetFile{}).settlements
     cjs := read_file(dir + "/candidates.json")
     rraw := zlib_decompress(read_file_bytes(dir + "/layers/regions.u8.z"))
     rnames, rroots := nm_rivers(rv, seed)

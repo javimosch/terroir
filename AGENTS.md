@@ -35,3 +35,13 @@ Always set `TERROIR_TELEMETRY=0` when testing.
 - Lake detection needs the fresh (unquantised) heights; `look` and `stats` read the saved lake layer instead.
 - Steepest-descent flow on a smooth slope locks onto the 8 grid directions: cell-scale jitter, hillslope diffusion and kilometre-scale rolling relief are what keep rivers from running ruler-straight. Look at a preview after any change to terrain code.
 - Real DEM windows (SRTM) are measurement only: never commit them.
+
+## Speed and memory at 100 km (0.15.1)
+
+A 100 km dense world went from 475 s and 8.9 GB to about 65 s and 4 GB, with byte-identical files. What it was, so it does not come back:
+- a loop that scans the whole map once per placed thing is quadratic in the area (settlement placement: now a heap of candidates);
+- a loop that rescans every pair per pick is cubic (village and hamlet roads: each settlement keeps its nearest connected one);
+- A* must reset only the cells it touched, never the whole grid per path;
+- `s = s + part` in a loop leaves garbage that the arena never frees (`nm_json` built a 6 MB string 3000 times): collect the parts and `join`;
+- a name check by scanning the list is quadratic: use a `map[string]int`.
+Check any change to these with `terroir gen --size 70 --settlements dense` and compare the files with `cmp`.
