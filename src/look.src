@@ -281,6 +281,8 @@ type LotSet struct {
     avenue_w int
     streets [][]int
     avenues [][]int
+    main_streets [][][]int
+    links [][][]int
     lots [][]int
 }
 
@@ -374,6 +376,21 @@ func render_settlement(ls, cx, cy, rad, n, rgb) {
     }
     for _, s := range ls.avenues {
         fill_line(rgb, n, (float(s[0]) / 10.0 - cx) * sc + float(n) / 2.0, (float(s[1]) / 10.0 - cy) * sc + float(n) / 2.0, (float(s[2]) / 10.0 - cx) * sc + float(n) / 2.0, (float(s[3]) / 10.0 - cy) * sc + float(n) / 2.0, float(ls.avenue_w) * sc + 2.0, 55.0, 55.0, 55.0)
+    }
+    // the bent main streets and the links from the roads (0.16.0): polylines, drawn under the lots
+    for _, pl := range ls.links {
+        q := 1
+        for q < len(pl) {
+            fill_line(rgb, n, (float(pl[q - 1][0]) / 10.0 - cx) * sc + float(n) / 2.0, (float(pl[q - 1][1]) / 10.0 - cy) * sc + float(n) / 2.0, (float(pl[q][0]) / 10.0 - cx) * sc + float(n) / 2.0, (float(pl[q][1]) / 10.0 - cy) * sc + float(n) / 2.0, float(ls.avenue_w) * sc * 0.7 + 1.0, 96.0, 84.0, 66.0)
+            q = q + 1
+        }
+    }
+    for _, pl := range ls.main_streets {
+        q := 1
+        for q < len(pl) {
+            fill_line(rgb, n, (float(pl[q - 1][0]) / 10.0 - cx) * sc + float(n) / 2.0, (float(pl[q - 1][1]) / 10.0 - cy) * sc + float(n) / 2.0, (float(pl[q][0]) / 10.0 - cx) * sc + float(n) / 2.0, (float(pl[q][1]) / 10.0 - cy) * sc + float(n) / 2.0, float(ls.avenue_w) * sc + 2.0, 140.0, 60.0, 50.0)
+            q = q + 1
+        }
     }
     for _, l := range ls.lots {
         // x, y, width, depth in decimetres, rotation in degrees, floors, programme

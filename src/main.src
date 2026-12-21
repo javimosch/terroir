@@ -42,7 +42,7 @@ func die(code, msg) {
     exit(code)
 }
 
-func version() (s) { s = "0.15.1" }
+func version() (s) { s = "0.16.0" }
 
 func guide_lines() (t) {
     t = []string{}
@@ -438,7 +438,7 @@ func cmd_gen(a) {
     if write_file_bytes(out + "/layers/nav.u8.z", zlib_compress(ptr_bytes(nav, m), 6)) < 0 { die(91, "cannot write the nav layer") }
     if write_file(out + "/candidates.json", cjs) < 0 { die(91, "cannot write candidates.json") }
     t0l := mono_ns()
-    ljs, lstats := build_lots(h, n, cell, sea, lc, nav, parse(sj2, SettleList{}).settlements, seed)
+    ljs, lstats := build_lots(h, n, cell, sea, lc, nav, parse(sj2, SettleList{}).settlements, seed, roadm, nn4)
     t_lots := (mono_ns() - t0l) / 1000000
     if write_file(out + "/vectors/lots.json", ljs) < 0 { die(91, "cannot write lots.json") }
     counts := make([]int, 12)

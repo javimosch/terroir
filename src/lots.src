@@ -105,7 +105,63 @@ func pop_capacity(p, floors) (c)  {
 // the lots of one settlement. Hamlets are a few farmsteads. A village is one grid; a town or city is a patchwork of districts, each its own grid at a
 // slightly different angle, on a jittered lattice and kept apart by the seams between them (Voronoi cells), with main avenues and a plaza in a city.
 // Streets come from the blocks that exist, so they never run through nothing.
-func build_lots(h, n, cell_m, sea, lc, nav, slist, seed) (js, stats) {
+// a polyline in decimetres from a quadratic curve a -> (control) -> b, bent sideways by bend metres at the middle
+func curve_json(ax, ay, bx, by, bend, steps) (js) {
+    dx := bx - ax
+    dy := by - ay
+    l := sqrt(dx * dx + dy * dy) + 0.001
+    nx := 0.0 - dy / l
+    ny := dx / l
+    cx := (ax + bx) * 0.5 + nx * bend * 2.0
+    cy := (ay + by) * 0.5 + ny * bend * 2.0
+    pts := []string{}
+    i := 0
+    for i <= steps {
+        t := float(i) / float(steps)
+        u := 1.0 - t
+        x := u * u * ax + 2.0 * u * t * cx + t * t * bx
+        y := u * u * ay + 2.0 * u * t * cy + t * t * by
+        pts = append(pts, "[" + str(int(x * 10.0)) + "," + str(int(y * 10.0)) + "]")
+        i = i + 1
+    }
+    js = "[" + join(pts, ",") + "]"
+}
+
+// the road cells where roads enter a settlement: the coarse road cells in a ring just outside its radius, one per 200 m of ring
+func road_entries(road, n4, cell4, sx, sy, r) (xs, ys) {
+    xs = []float{}
+    ys = []float{}
+    cx := int(sx / cell4)
+    cy := int(sy / cell4)
+    rc := int(r / cell4) + 3
+    y := cy - rc
+    for y <= cy + rc {
+        x := cx - rc
+        for x <= cx + rc {
+            if x >= 0 && y >= 0 && x < n4 && y < n4 && peek_u8(road, y * n4 + x) > 0 {
+                px := (float(x) + 0.5) * cell4
+                py := (float(y) + 0.5) * cell4
+                d := sqrt((px - sx) * (px - sx) + (py - sy) * (py - sy))
+                if d >= r * 0.9 && d <= r + cell4 * 1.5 {
+                    fresh := true
+                    q := 0
+                    for q < len(xs) {
+                        if sqrt((xs[q] - px) * (xs[q] - px) + (ys[q] - py) * (ys[q] - py)) < 260.0 { fresh = false }
+                        q = q + 1
+                    }
+                    if fresh && len(xs) < 8 {
+                        xs = append(xs, px)
+                        ys = append(ys, py)
+                    }
+                }
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+}
+
+func build_lots(h, n, cell_m, sea, lc, nav, slist, seed, road, n4) (js, stats) {
     parts := []string{}
     counts := make([]int, 10)
     total := 0
@@ -388,6 +444,46 @@ func build_lots(h, n, cell_m, sea, lc, nav, slist, seed) (js, stats) {
                 if st.kind == "city" { avenues = append(avenues, "[" + str(int((st.x + s * hl) * 10.0)) + "," + str(int((st.y - c * hl) * 10.0)) + "," + str(int((st.x - s * hl) * 10.0)) + "," + str(int((st.y + c * hl) * 10.0)) + "]") }
             }
         }
+        // bent main streets (an avenue bowed sideways, no more than 4% of the radius) and the links that join each road entering the settlement to the nearest avenue end
+        mains := []string{}
+        links := []string{}
+        if st.kind != "hamlet" {
+            ends_x := []float{}
+            ends_y := []float{}
+            hl2 := st.r * 0.95
+            if st.kind == "village" { hl2 = st.r * 0.6 }
+            ends_x = append(ends_x, st.x - c * hl2)
+            ends_y = append(ends_y, st.y - s * hl2)
+            ends_x = append(ends_x, st.x + c * hl2)
+            ends_y = append(ends_y, st.y + s * hl2)
+            if st.kind == "city" {
+                ends_x = append(ends_x, st.x + s * hl2)
+                ends_y = append(ends_y, st.y - c * hl2)
+                ends_x = append(ends_x, st.x - s * hl2)
+                ends_y = append(ends_y, st.y + c * hl2)
+            }
+            bend := (hash2(k, 77, seed + 701) - 0.5) * 0.08 * st.r
+            mains = append(mains, curve_json(ends_x[0], ends_y[0], ends_x[1], ends_y[1], bend, 10))
+            if st.kind == "city" { mains = append(mains, curve_json(ends_x[2], ends_y[2], ends_x[3], ends_y[3], 0.0 - bend, 10)) }
+            rxs, rys := road_entries(road, n4, 128.0, st.x, st.y, st.r)
+            e := 0
+            for e < len(rxs) {
+                bq := 0
+                bdq := 1000000000.0
+                q := 0
+                for q < len(ends_x) {
+                    dq := (ends_x[q] - rxs[e]) * (ends_x[q] - rxs[e]) + (ends_y[q] - rys[e]) * (ends_y[q] - rys[e])
+                    if dq < bdq {
+                        bdq = dq
+                        bq = q
+                    }
+                    q = q + 1
+                }
+                lb := (hash2(k * 13 + e, 79, seed + 703) - 0.5) * 0.2 * sqrt(bdq)
+                links = append(links, curve_json(rxs[e], rys[e], ends_x[bq], ends_y[bq], lb, 8))
+                e = e + 1
+            }
+        }
         // the church on the lot nearest the centre, and in towns and cities a civic building (school, hall, market) on the next nearest
         if len(lxs) > 0 && st.kind != "hamlet" {
             bi := 0
@@ -445,7 +541,7 @@ func build_lots(h, n, cell_m, sea, lc, nav, slist, seed) (js, stats) {
             lots = append(lots, "[" + str(int(lxs[q2] * 10.0)) + "," + str(int(lys[q2] * 10.0)) + "," + str(int(lws[q2] * 10.0)) + "," + str(int(lds[q2] * 10.0)) + "," + str(lrs[q2]) + "," + str(lfs[q2]) + "," + str(lps[q2]) + "]")
             q2 = q2 + 1
         }
-        parts = append(parts, "{\"id\":\"s" + str(1000 + k) + "\",\"kind\":" + json(st.kind) + ",\"angle_deg\":" + str(a * 15) + ",\"street_w\":" + str(int(sw)) + ",\"avenue_w\":" + str(int(sw * 2.0)) + ",\"avenues\":[" + join(avenues, ",") + "],\"streets\":[" + join(streets, ",") + "],\"lots\":[" + join(lots, ",") + "]}")
+        parts = append(parts, "{\"id\":\"s" + str(1000 + k) + "\",\"kind\":" + json(st.kind) + ",\"angle_deg\":" + str(a * 15) + ",\"street_w\":" + str(int(sw)) + ",\"avenue_w\":" + str(int(sw * 2.0)) + ",\"avenues\":[" + join(avenues, ",") + "],\"streets\":[" + join(streets, ",") + "],\"main_streets\":[" + join(mains, ",") + "],\"links\":[" + join(links, ",") + "],\"lots\":[" + join(lots, ",") + "]}")
         k = k + 1
     }
     plist := ""

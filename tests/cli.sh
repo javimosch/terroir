@@ -96,6 +96,17 @@ for e in L[\"settlements\"]:
         assert math.hypot(x/10-s[\"x\"],y/10-s[\"y\"])<=s[\"r\"]*1.25+60,(e[\"id\"],x/10,y/10)
         assert 0<=x/10<=size and 0<=y/10<=size
 assert tot==w[\"lots_stats\"][\"lots\"] and tot>0"'
+ok "main streets bend and links reach the roads (0.16.0)" 'python3 -c "
+import json
+L=json.load(open(\"w_dense/vectors/lots.json\"))
+S=L[\"settlements\"]
+assert all(\"main_streets\" in e and \"links\" in e for e in S)
+big=[e for e in S if e[\"kind\"]!=\"hamlet\"]
+assert big and all(len(e[\"main_streets\"])>=1 for e in big)
+assert all(e[\"main_streets\"]==[] and e[\"links\"]==[] for e in S if e[\"kind\"]==\"hamlet\")
+assert sum(len(e[\"links\"]) for e in big)>0
+assert all(len(p)>=3 and all(len(q)==2 for q in p) for e in big for p in e[\"main_streets\"]+e[\"links\"])
+"'
 ok "same seed, same lots" 'cmp -s w_highlands/vectors/lots.json w_again/vectors/lots.json'
 ok "every town has a church" 'python3 -c "
 import json
