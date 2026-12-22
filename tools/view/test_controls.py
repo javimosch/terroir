@@ -53,13 +53,18 @@ try:
         kc = d.keysym_to_keycode(sym)
         xtest.fake_input(d, X.KeyPress if down else X.KeyRelease, kc); d.sync()
     def hold(syms, secs):
-        s0 = wait_frames(); t0 = time.time()
+        # a key is held until the viewer has drawn at least 6 frames (and secs have passed): on a loaded machine one frame can outlast a fixed hold,
+        # and a press and release inside one frame are never seen. The time is the viewer's own clock ("t").
+        s0 = wait_frames(); f0 = s0["frame"]
         for s in syms: key(s, True)
-        time.sleep(secs)
-        s1 = st(); dt = time.time() - t0
+        t0 = time.time()
+        while True:
+            s1 = st()
+            if time.time() - t0 >= secs and s1["frame"] >= f0 + 6: break
+            time.sleep(0.02)
         for s in reversed(syms): key(s, False)
         time.sleep(0.15)
-        return s0, s1, dt
+        return s0, s1, s1["t"] - s0["t"]
     def tap(sym):
         key(sym, True); time.sleep(0.06); key(sym, False); wait_frames(8)
     def move(s0, s1): return math.hypot(s1["x"] - s0["x"], s1["y"] - s0["y"])

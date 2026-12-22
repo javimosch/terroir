@@ -92,8 +92,8 @@ print("ok   scene.json sets the distance, a preset overrides it, a flag override
 P
 VIEWER="$PWD/terroir-view"
 SAID=$(cd "$W" && xvfb-run -a -s "-screen 0 1280x720x24" "$VIEWER" "$W/w" --size 1280x720 --cam "$CAM" --preset close --shot "sc2.png" 2>&1 || true)
-echo "$SAID" | grep -q "not drawn by terroir-view: fx, render_scale" || { echo "FAIL the viewer did not say what it skipped:"; echo "[$SAID]" | head -8; exit 1; }
-echo "ok   the viewer says what it did not draw (fx, render_scale)"
+echo "$SAID" | grep -q "not drawn by terroir-view: fx" && ! echo "$SAID" | grep -q "render_scale" || { echo "FAIL the viewer did not say what it skipped:"; echo "[$SAID]" | head -8; exit 1; }
+echo "ok   the viewer says what it did not draw (fx), and no longer lists render_scale"
 
 # beyond the range a prop still stands in as its bounding box (its lot is not drawn as a box): a world with the prop differs from one without it
 python3 - "$W/w" <<'P'
@@ -138,4 +138,23 @@ box = ImageChops.difference(a, b).crop((0, 300, 1280, 720))
 changed = sum(1 for p in box.convert("L").getdata() if p > 6) / (1280 * 420)
 assert changed > 0.05, "trees were not drawn (only %.1f%% of the ground changed)" % (changed * 100)
 print("ok   trees are drawn within the range (%.0f%% of the ground view changes), and --tree-range 0 draws none" % (changed * 100))
+P
+
+# the pixel preset: --render-scale 0.25 --filter nearest draws the 3D pass in blocks of 4 pixels, linear smooths them
+for F in nearest linear; do
+    (cd "$W" && xvfb-run -a -s "-screen 0 1280x720x24" "$OLDPWD/terroir-view" "$W/f" --size 1280x720 --cam "$TCAM" --render-scale 0.25 --filter $F --shot "rs_$F.png" >/dev/null 2>&1)
+done
+python3 - "$W" <<'P'
+import sys
+from PIL import Image
+def blocky(path):
+    im = Image.open(path).convert("RGB"); w, h = im.size; px = im.load(); same = tot = 0
+    for y in range(100, h - 4, 7):
+        for x in range(450, w - 4, 7):
+            if x % 4 != 3:
+                tot += 1; same += px[x, y] == px[x + 1, y]
+    return same / tot
+n, l = blocky(sys.argv[1] + "/rs_nearest.png"), blocky(sys.argv[1] + "/rs_linear.png")
+assert n > 0.97 and l < 0.9, "nearest %.2f linear %.2f" % (n, l)
+print("ok   the pixel preset draws hard 4-pixel blocks with nearest (%.0f%% equal neighbours) and smooths them with linear (%.0f%%)" % (n * 100, l * 100))
 P
