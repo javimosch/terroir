@@ -45,3 +45,6 @@ A 100 km dense world went from 475 s and 8.9 GB to about 65 s and 4 GB, with byt
 - `s = s + part` in a loop leaves garbage that the arena never frees (`nm_json` built a 6 MB string 3000 times): collect the parts and `join`;
 - a name check by scanning the list is quadratic: use a `map[string]int`.
 Check any change to these with `terroir gen --size 70 --settlements dense` and compare the files with `cmp`.
+
+## Real terrain (0.17.0)
+`gen --heights FILE.asc` (`src/dem.src`): ESRI ASCII grid in metres, centred square window, bilinear resample, row 0 of the world is the south edge and the file's first row the north. It replaces `gen_base`; jitter is skipped and `--iterations` defaults to 0 so real relief is not reshaped. Memory is about 1 GB for a 50 km world from a 4-million-cell grid. The parse is machin `split`/`parse_float` per row: keep the 16 million cell cap.

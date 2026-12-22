@@ -1,0 +1,128 @@
+// gen --heights FILE: an ESRI ASCII grid (what gdal_translate -of AAIGrid or QGIS export) as the height layer instead of a made-up base.
+// The grid is in metres; the world is the centred square window of the size asked for (or the largest square that fits, up to 100 km), resampled
+// bilinearly to the world grid. Elevations stay as given (0 is sea level), no jitter and no erosion unless --iterations asks for it.
+
+type DemInfo struct {
+    ncols int
+    nrows int
+    cs float
+    nodata float
+    ok bool
+}
+
+func dem_words(line) (out) {
+    out = []string{}
+    for _, p := range split(trim(line), " ") {
+        t := trim(p)
+        if len(t) > 0 { out = append(out, t) }
+    }
+}
+
+func dem_head(src) (hd, first) {
+    hd = DemInfo{ncols: 0, nrows: 0, cs: 0.0, nodata: 0.0 - 9999.0, ok: false}
+    first = 0
+    lines := split(src, "\n")
+    i := 0
+    got := 0
+    for i < len(lines) && i < 12 {
+        w := dem_words(lines[i])
+        if len(w) == 2 {
+            k := to_lower(w[0])
+            if k == "ncols" { hd.ncols = int(parse_float(w[1])) got = got + 1 }
+            else if k == "nrows" { hd.nrows = int(parse_float(w[1])) got = got + 1 }
+            else if k == "cellsize" { hd.cs = parse_float(w[1]) got = got + 1 }
+            else if k == "nodata_value" { hd.nodata = parse_float(w[1]) }
+            else if k == "xllcorner" || k == "yllcorner" || k == "xllcenter" || k == "yllcenter" { got = got + 0 }
+            else { break }
+            first = i + 1
+        } else { break }
+        i = i + 1
+    }
+    hd.ok = got >= 3
+}
+
+// fills h (n*n f32, row 0 = south edge like the world grid) from the grid file; returns the world side in km that was used
+func load_dem(path, h, n, cell) {
+    src := read_file(path)
+    if len(src) == 0 { die(92, "cannot read " + path) }
+    hd, first := dem_head(src)
+    if !hd.ok || hd.ncols < 2 || hd.nrows < 2 { die(85, path + " is not an ESRI ASCII grid (needs ncols, nrows, cellsize, then the rows; gdal_translate -of AAIGrid makes one)") }
+    if hd.cs < 0.5 || hd.cs > 2000.0 { die(85, "cellsize " + str(hd.cs) + " is not metres: reproject first (gdalwarp -t_srs EPSG:3857 or a local UTM zone)") }
+    if hd.ncols * hd.nrows > 16000000 { die(85, "the grid is " + str(hd.ncols) + "x" + str(hd.nrows) + ": at most 16 million cells, crop it first") }
+    nc := hd.ncols
+    nr := hd.nrows
+    d := alloc(nc * nr * 4)
+    lines := split(src, "\n")
+    r := 0
+    li := first
+    lo := 1000000000.0
+    for r < nr && li < len(lines) {
+        w := dem_words(lines[li])
+        li = li + 1
+        if len(w) == 0 { continue }
+        if len(w) != nc { die(85, path + ": row " + str(r + 1) + " has " + str(len(w)) + " values, ncols says " + str(nc)) }
+        c := 0
+        for c < nc {
+            v := parse_float(w[c])
+            poke_f32(d, (r * nc + c) * 4, v)
+            if v != hd.nodata && v < lo { lo = v }
+            c = c + 1
+        }
+        r = r + 1
+    }
+    if r < nr { die(85, path + ": only " + str(r) + " of " + str(nr) + " rows") }
+    // nodata becomes the lowest valid elevation (sea, usually)
+    q := 0
+    for q < nc * nr {
+        if peek_f32(d, q * 4) == hd.nodata { poke_f32(d, q * 4, lo) }
+        q = q + 1
+    }
+    side := float(n) * cell
+    wm := float(nc) * hd.cs
+    hm := float(nr) * hd.cs
+    if side > wm + cell || side > hm + cell { die(85, "the world is " + str(side / 1000.0) + " km wide but the grid covers " + str(wm / 1000.0) + " x " + str(hm / 1000.0) + " km: lower --size or use a bigger grid") }
+    x0 := (wm - side) * 0.5
+    y0 := (hm - side) * 0.5
+    j := 0
+    for j < n {
+        // world row j counts from the south, the file's row 0 is the north edge
+        ym := y0 + (float(j) + 0.5) * cell
+        fy := (hm - ym) / hd.cs - 0.5
+        if fy < 0.0 { fy = 0.0 }
+        if fy > float(nr - 1) { fy = float(nr - 1) }
+        iy := int(fy)
+        if iy > nr - 2 { iy = nr - 2 }
+        ty := fy - float(iy)
+        i := 0
+        for i < n {
+            xm := x0 + (float(i) + 0.5) * cell
+            fx := xm / hd.cs - 0.5
+            if fx < 0.0 { fx = 0.0 }
+            if fx > float(nc - 1) { fx = float(nc - 1) }
+            ix := int(fx)
+            if ix > nc - 2 { ix = nc - 2 }
+            tx := fx - float(ix)
+            a := peek_f32(d, (iy * nc + ix) * 4)
+            b := peek_f32(d, (iy * nc + ix + 1) * 4)
+            c2 := peek_f32(d, ((iy + 1) * nc + ix) * 4)
+            e := peek_f32(d, ((iy + 1) * nc + ix + 1) * 4)
+            v := (a * (1.0 - tx) + b * tx) * (1.0 - ty) + (c2 * (1.0 - tx) + e * tx) * ty
+            poke_f32(h, (j * n + i) * 4, v)
+            i = i + 1
+        }
+        j = j + 1
+    }
+    free(d)
+}
+
+// the largest square the grid holds, in km (capped at 100, floored to a whole km)
+func dem_extent_km(path) (km) {
+    src := read_file(path)
+    if len(src) == 0 { die(92, "cannot read " + path) }
+    hd, first := dem_head(src)
+    if !hd.ok { die(85, path + " is not an ESRI ASCII grid") }
+    w := float(hd.ncols) * hd.cs
+    if float(hd.nrows) * hd.cs < w { w = float(hd.nrows) * hd.cs }
+    km = float(int(w / 1000.0))
+    if km > 100.0 { km = 100.0 }
+}

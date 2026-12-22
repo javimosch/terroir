@@ -42,11 +42,12 @@ func die(code, msg) {
     exit(code)
 }
 
-func version() (s) { s = "0.16.0" }
+func version() (s) { s = "0.17.0" }
 
 func guide_lines() (t) {
     t = []string{}
-    t = append(t, "terroir gen [--archetype A] [--seed N] [--size KM] [--cell M] [--relief M] [--iterations N] [--river-km2 X] [--erosion K] [--diffusion K] [--passes N] [--rolling X] [--jitter X] [--talus G] [--thermal N] [--rejitter X] [--massif R] [--shape P] [--climate PRESET] [--wind W|E|N|S] [--settlements sparse|normal|dense] [--name NAME] [--out DIR] [--look]")
+    t = append(t, "terroir gen [--archetype A] [--seed N] [--size KM] [--cell M] [--relief M] [--iterations N] [--river-km2 X] [--erosion K] [--diffusion K] [--passes N] [--rolling X] [--jitter X] [--talus G] [--thermal N] [--rejitter X] [--massif R] [--shape P] [--climate PRESET] [--wind W|E|N|S] [--settlements sparse|normal|dense] [--name NAME] [--heights FILE.asc] [--out DIR] [--look]")
+    t = append(t, "  --heights FILE.asc: use a real elevation grid instead of the made-up terrain (ESRI ASCII in metres, as gdal_translate -of AAIGrid writes; reproject to metres first). The world is its centred square: --size defaults to the largest that fits (up to 100 km); elevations are kept as given (0 = sea), no jitter and no erosion unless --iterations is given; at most 16 million cells")
     t = append(t, "    make a world: terrain eroded by its own rivers, a river network, statistics; writes DIR/world.json, layers/, vectors/")
     t = append(t, "terroir look DIR [--layer height|landcover|temp|precip|trees] [--out FILE.png]   a top-down preview")
     t = append(t, "terroir look DIR --settlement NAME|ID|city|town|village [--size PX] [--out FILE.png]   a close-up of the streets and lots of one settlement")
@@ -94,7 +95,7 @@ func guide(human) {
 
 func help_json() {
     j := "{\"ok\":true,\"tool\":\"terroir\",\"version\":" + json(version()) + ",\"output\":\"json\",\"commands\":{"
-    j = j + "\"gen\":{\"args\":[],\"flags\":[\"--archetype A\",\"--seed N\",\"--size KM\",\"--cell M\",\"--relief M\",\"--iterations N\",\"--river-km2 X\",\"--erosion K\",\"--diffusion K\",\"--passes N\",\"--rolling X\",\"--jitter X\",\"--talus G\",\"--thermal N\",\"--rejitter X\",\"--massif R\",\"--shape P\",\"--climate PRESET\",\"--wind W|E|N|S\",\"--settlements D\",\"--name NAME\",\"--out DIR\",\"--look\"],\"auth\":false},"
+    j = j + "\"gen\":{\"args\":[],\"flags\":[\"--archetype A\",\"--seed N\",\"--size KM\",\"--cell M\",\"--relief M\",\"--iterations N\",\"--river-km2 X\",\"--heights FILE.asc\",\"--erosion K\",\"--diffusion K\",\"--passes N\",\"--rolling X\",\"--jitter X\",\"--talus G\",\"--thermal N\",\"--rejitter X\",\"--massif R\",\"--shape P\",\"--climate PRESET\",\"--wind W|E|N|S\",\"--settlements D\",\"--name NAME\",\"--out DIR\",\"--look\"],\"auth\":false},"
     j = j + "\"look\":{\"args\":[\"DIR\"],\"flags\":[\"--layer L\",\"--settlement S\",\"--size PX\",\"--out FILE.png\"],\"auth\":false},\"names\":{\"args\":[\"DIR\"],\"flags\":[],\"auth\":false},\"stats\":{\"args\":[\"DIR\"],\"auth\":false},\"pack\":{\"args\":[\"DIR\"],\"flags\":[\"--out FILE\"],\"auth\":false},\"unpack\":{\"args\":[\"FILE\"],\"flags\":[\"--out DIR\"],\"auth\":false},\"export\":{\"args\":[\"DIR\"],\"flags\":[\"--out OUT\",\"--tile CELLS\"],\"auth\":false},\"archetypes\":{\"args\":[],\"auth\":false},"
     j = j + "\"guide\":{\"args\":[],\"flags\":[\"--human\"],\"auth\":false},\"help-json\":{\"args\":[],\"auth\":false},\"version\":{\"args\":[],\"auth\":false},"
     j = j + "\"telemetry\":{\"args\":[],\"flags\":[\"--off\",\"--on\"],\"auth\":false},\"update\":{\"args\":[],\"flags\":[\"--check\",\"--force\"],\"auth\":false},"
@@ -286,6 +287,8 @@ func cmd_gen(a) {
     name := "world"
     out := ""
     look := false
+    heights := ""
+    size_set := false
     i := 2
     for i < len(a) {
         f := a[i]
@@ -297,13 +300,14 @@ func cmd_gen(a) {
             continue
         }
         if i + 1 >= len(a) { die(80, f + " needs a value") }
-        if f == "--archetype" { arch = v } else if f == "--seed" { seed = parse_int(v) } else if f == "--size" { size_km = parse_float(v) } else if f == "--cell" { cell = parse_float(v) } else if f == "--relief" { relief = parse_float(v) } else if f == "--iterations" { iters = parse_int(v) } else if f == "--river-km2" { river = parse_float(v) } else if f == "--erosion" { kdt = parse_float(v) } else if f == "--diffusion" { kdiff = parse_float(v) } else if f == "--passes" { passes = parse_int(v) } else if f == "--rolling" { roll = parse_float(v) } else if f == "--jitter" { jit = parse_float(v) } else if f == "--talus" { talus = parse_float(v) } else if f == "--massif" { mr = parse_float(v) } else if f == "--climate" { climate = v } else if f == "--settlements" { density = v } else if f == "--wind" { windc = v } else if f == "--shape" { mpow = parse_float(v) } else if f == "--thermal" { tpasses = parse_int(v) } else if f == "--rejitter" { rejit = parse_float(v) } else if f == "--name" { name = v } else if f == "--out" { out = v } else { die(80, "unexpected argument " + f) }
+        if f == "--archetype" { arch = v } else if f == "--seed" { seed = parse_int(v) } else if f == "--size" { size_km = parse_float(v) size_set = true } else if f == "--cell" { cell = parse_float(v) } else if f == "--relief" { relief = parse_float(v) } else if f == "--iterations" { iters = parse_int(v) } else if f == "--river-km2" { river = parse_float(v) } else if f == "--erosion" { kdt = parse_float(v) } else if f == "--diffusion" { kdiff = parse_float(v) } else if f == "--passes" { passes = parse_int(v) } else if f == "--rolling" { roll = parse_float(v) } else if f == "--jitter" { jit = parse_float(v) } else if f == "--talus" { talus = parse_float(v) } else if f == "--massif" { mr = parse_float(v) } else if f == "--climate" { climate = v } else if f == "--settlements" { density = v } else if f == "--wind" { windc = v } else if f == "--shape" { mpow = parse_float(v) } else if f == "--thermal" { tpasses = parse_int(v) } else if f == "--rejitter" { rejit = parse_float(v) } else if f == "--name" { name = v } else if f == "--out" { out = v } else if f == "--heights" { heights = v } else { die(80, "unexpected argument " + f) }
         i = i + 2
     }
     if !is_archetype(arch) { die(85, "unknown archetype " + arch + " (terroir archetypes)") }
+    if len(heights) > 0 && !size_set { size_km = dem_extent_km(heights) }
     if size_km < 2.0 || size_km > 100.0 { die(85, "--size is 2..100 km") }
     if cell < 8.0 || cell > 128.0 { die(85, "--cell is 8..128 m") }
-    if iters == 0 { iters = int(default_knob(arch, "iterations")) }
+    if iters == 0 && len(heights) == 0 { iters = int(default_knob(arch, "iterations")) }
     if iters < 0 || iters > 1000 { die(85, "--iterations is 0..1000") }
     if river < 0.05 || river > 1000.0 { die(85, "--river-km2 is 0.05..1000") }
     if len(out) == 0 { die(80, "--out DIR is required") }
@@ -346,13 +350,13 @@ func cmd_gen(a) {
     m := n * n
     t0 := mono_ns()
     h := alloc(m * 4)
-    gen_base(h, n, cell, seed, arch, relief, roll, mr, mpow, 8)
+    if len(heights) > 0 { load_dem(heights, h, n, cell) } else { gen_base(h, n, cell, seed, arch, relief, roll, mr, mpow, 8) }
     t_base := (mono_ns() - t0) / 1000000
     sea := 0.0
     w := World{format: "terroir-0", name: name, archetype: arch, seed: seed, n: n, cell_m: cell, size_m: float(n) * cell, sea: sea, h_min: 0.0, h_max: 0.0, river_km2: river, lake_count: 0}
     nt := make_net(h, w)
     t0 = mono_ns()
-    jitter(h, n, jit * cell, seed)
+    if len(heights) == 0 { jitter(h, n, jit * cell, seed) }
     erode_world(h, n, cell, sea, iters, kdt, kdiff, passes, talus, tpasses, rejit, seed, nt.recv, nt.order, nt.seen, nt.acc)
     t_erode := (mono_ns() - t0) / 1000000
     if !heights_ok(h, n) { die(110, "the erosion became numerically unstable with these knobs (try a lower --erosion, --thermal or --relief)") }

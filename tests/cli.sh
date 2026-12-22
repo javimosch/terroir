@@ -202,6 +202,32 @@ assert n(\"o_dense\")>n(\"o_sparse\"),(n(\"o_dense\"),n(\"o_sparse\"))"'
 ok "bad settlement density" '[ $(code gen --out x --settlements crowded) = 85 ]'
 ok "archetypes lists three" '"$B" archetypes | python3 -c "import json,sys;assert len(json.load(sys.stdin)[\"data\"])==3"'
 ok "unknown verb" '[ $(code frob) = 80 ]'
+# gen --heights: a user-supplied ESRI ASCII elevation grid (0.17.0)
+python3 -c "
+import math
+nc=nr=120;cs=100.0
+rows=[]
+for r in range(nr):
+    y=(nr/2-(r+0.5))*cs
+    rows.append(' '.join('%.2f'%(0.05*y+0.02*((c+0.5-nc/2)*cs)+200) for c in range(nc)))
+open('tilt.asc','w').write('ncols 120\nnrows 120\nxllcorner 0\nyllcorner 0\ncellsize 100\nNODATA_value -9999\n'+'\n'.join(rows)+'\n')"
+"$B" gen --heights tilt.asc --size 8 --cell 64 --out w_dem --settlements sparse >o
+ok "gen --heights keeps the elevations and the orientation (north is up)" 'python3 -c "
+import zlib,struct,json
+w=json.load(open(\"w_dem/world.json\"));n=w[\"n\"];cell=w[\"cell_m\"];hm=w[\"h_min\"]
+v=struct.unpack(\"<%dH\"%(n*n),zlib.decompress(open(\"w_dem/layers/height.u16.z\",\"rb\").read()))
+side=n*cell
+f=lambda x,y:0.05*y+0.02*x+200
+e=max(abs(hm+v[j*n+i]*w[\"h_step\"]-f((i+0.5)*cell-side/2,(j+0.5)*cell-side/2)) for i in range(3,n,17) for j in range(3,n,17))
+assert e<1.0,e
+assert w[\"iterations\"]==0
+"'
+"$B" gen --heights tilt.asc --cell 64 --out w_dem2 --settlements sparse >o
+ok "gen --heights sizes the world to the grid by default" 'python3 -c "
+import json;w=json.load(open(\"w_dem2/world.json\"));assert abs(w[\"size_m\"]-12000)<=64,w[\"size_m\"]"'
+"$B" gen --heights tilt.asc --size 8 --cell 64 --out w_dem3 --settlements sparse >/dev/null
+ok "gen --heights is deterministic" 'cmp -s w_dem/layers/height.u16.z w_dem3/layers/height.u16.z && cmp -s w_dem/vectors/roads.json w_dem3/vectors/roads.json'
+ok "gen --heights: a world bigger than the grid, a missing file, a non-grid, and degrees are input errors" '[ $(code gen --heights tilt.asc --size 20 --out x1) = 85 ] && [ $(code gen --heights nothing.asc --out x2) = 92 ] && echo hello > bad.asc && [ $(code gen --heights bad.asc --out x3) = 85 ] && sed "s/cellsize 100/cellsize 0.001/" tilt.asc > deg.asc && [ $(code gen --heights deg.asc --size 2 --out x4) = 85 ]'
 ok "gen needs --out" '[ $(code gen --size 4) = 80 ]'
 ok "unknown flag" '[ $(code gen --out x --nope 1) = 80 ]'
 ok "unknown archetype" '[ $(code gen --out x --archetype moon) = 85 ]'

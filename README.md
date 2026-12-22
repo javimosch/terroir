@@ -47,6 +47,16 @@ Or build it: `./build.sh` (needs [machin](https://github.com/javimosch/machin)).
 
 A 50 km world at 32 m (1563 x 1563 cells) takes about 27 s on 8 cores (terrain, rivers, climate, settlements, roads and candidates) and a few hundred MB of memory; `--size 10 --iterations 40` is a half-second test. Archetypes: `highlands`, `coast`, `steppe`.
 
+## Your own terrain (0.17)
+
+    gdal_translate -of AAIGrid -projwin ... dem.tif dem.asc      # any DEM, in a projection measured in metres
+    terroir gen --heights dem.asc --out world --look
+
+`--heights` takes an ESRI ASCII grid (the format GDAL and QGIS export) instead of the made-up terrain. The world is the centred square of the grid: `--size` defaults to the
+largest square that fits (up to 100 km), or crop with a smaller `--size`. Elevations are kept as given (0 is sea level; nodata becomes the lowest valid height), and there is no jitter
+and no erosion unless you pass `--iterations`. Everything else (rivers, lakes, land cover, climate, trees, settlements, roads, lots, names) is made from your terrain as usual.
+The grid must be in metres (a cell size of 0.001 is degrees: reproject first) and at most 16 million cells. terroir reads the file you give it and ships no elevation data of its own.
+
 ## How the land is made
 1. A base landscape for the archetype: a massif, or a sea on one side, or rolling steppe, plus kilometre-scale rolling relief so the plains are not planes.
 2. 80 iterations of stream-power erosion (Braun and Willett's implicit scheme, 32 m cells) on a pit-filled surface (priority-flood), with thermal erosion (steep faces stay at the angle of repose) and a little hillslope diffusion, so valleys are cut by the water that drains them.
