@@ -64,7 +64,7 @@ A preset overrides cost, never content: `render_scale` (fraction of the window t
 3. Never change the world folder.
 
 ## Checking
-`diavolo check` and `diavolo scene` already read model files and layouts. The next step is a check of a whole manifest: models present, triangle and texture budgets per preset (`check --profile`), props off the map or on a river. Not built.
+`diavolo check` and `diavolo scene` already read model files and layouts. `diavolo world WORLD_DIR [--profile P]` (diavolo 0.20) checks a whole manifest: `scene.json` valid and `terroir-scene-0`, the lod distances in order, every model it names present and within the budget of the profile, props inside the map. Still to do: budgets that follow the preset (a profile is chosen by hand for now) and props on a river.
 
 ## Not decided
 - Whether roads and rivers are drawn as ribbons by the reader or arrive as meshes.
