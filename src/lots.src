@@ -161,6 +161,90 @@ func road_entries(road, n4, cell4, sx, sy, r) (xs, ys) {
     }
 }
 
+// which lots lie across a street: 1 for each. A street is a segment with half the street width on each side; a lot is a rectangle turned by its rotation (degrees).
+// It lies across when its centre, a corner or the middle of an edge is more than 0.75 m inside the street (a lot that fronts its own street only touches its edge, and is kept)
+func lots_on_streets(lxs, lys, lws, lds, lrs, ax0, ay0, ax1, ay1, sw) (drop) {
+    nl := len(lxs)
+    drop = make([]int, nl)
+    q := 0
+    for q < nl {
+        x := lxs[q]
+        y := lys[q]
+        th := float(lrs[q]) * 3.14159265 / 180.0
+        ux := cos(th)
+        uy := sin(th)
+        hw := lws[q] * 0.5
+        hd := lds[q] * 0.5
+        reach := hw + hd
+        hit := false
+        k := 0
+        for k < len(ax0) && !hit {
+            lo_x := ax0[k]
+            hi_x := ax1[k]
+            if lo_x > hi_x {
+                lo_x = ax1[k]
+                hi_x = ax0[k]
+            }
+            lo_y := ay0[k]
+            hi_y := ay1[k]
+            if lo_y > hi_y {
+                lo_y = ay1[k]
+                hi_y = ay0[k]
+            }
+            lim := sw + reach
+            if x > lo_x - lim && x < hi_x + lim && y > lo_y - lim && y < hi_y + lim {
+                dx := ax1[k] - ax0[k]
+                dy := ay1[k] - ay0[k]
+                l2 := dx * dx + dy * dy
+                a := 0 - 1
+                for a <= 1 && !hit {
+                    b := 0 - 1
+                    for b <= 1 && !hit {
+                        qx := x + float(a) * hw * ux - float(b) * hd * uy
+                        qy := y + float(a) * hw * uy + float(b) * hd * ux
+                        t := 0.0
+                        if l2 > 0.0 { t = ((qx - ax0[k]) * dx + (qy - ay0[k]) * dy) / l2 }
+                        if t < 0.0 { t = 0.0 }
+                        if t > 1.0 { t = 1.0 }
+                        ex := qx - (ax0[k] + t * dx)
+                        ey := qy - (ay0[k] + t * dy)
+                        if sqrt(ex * ex + ey * ey) < sw - 0.75 { hit = true }
+                        b = b + 1
+                    }
+                    a = a + 1
+                }
+            }
+            k = k + 1
+        }
+        if hit { drop[q] = 1 }
+        q = q + 1
+    }
+}
+
+// whether a lot of this size and rotation at this place would lie across a street or an avenue
+func lot_blocked(x, y, w, d, rot, ax0, ay0, ax1, ay1, bx0, by0, bx1, by1, sw) (blocked) {
+    blocked = false
+    if len(ax0) > 0 {
+        r := lots_on_streets([]float{x}, []float{y}, []float{w}, []float{d}, []int{rot}, ax0, ay0, ax1, ay1, sw * 0.5)
+        if r[0] == 1 { blocked = true }
+    }
+    if !blocked && len(bx0) > 0 {
+        r2 := lots_on_streets([]float{x}, []float{y}, []float{w}, []float{d}, []int{rot}, bx0, by0, bx1, by1, sw)
+        if r2[0] == 1 { blocked = true }
+    }
+}
+
+// the largest scale (1, then smaller) at which a building of this size clears the streets and avenues; 0 when even the smallest does not
+func fit_scale(x, y, w, d, rot, ax0, ay0, ax1, ay1, bx0, by0, bx1, by1, sw) (sc) {
+    sc = 0.0
+    k := 0
+    for k < 5 && sc == 0.0 {
+        f := 1.0 - float(k) * 0.15
+        if !lot_blocked(x, y, w * f, d * f, rot, ax0, ay0, ax1, ay1, bx0, by0, bx1, by1, sw) { sc = f }
+        k = k + 1
+    }
+}
+
 func build_lots(h, n, cell_m, sea, lc, nav, slist, seed, road, n4) (js, stats) {
     parts := []string{}
     counts := make([]int, 10)
@@ -196,6 +280,14 @@ func build_lots(h, n, cell_m, sea, lc, nav, slist, seed, road, n4) (js, stats) {
         lps := []int{}
         streets := []string{}
         avenues := []string{}
+        stx0 := []float{}
+        sty0 := []float{}
+        stx1 := []float{}
+        sty1 := []float{}
+        avx0 := []float{}
+        avy0 := []float{}
+        avx1 := []float{}
+        avy1 := []float{}
         if st.kind == "hamlet" {
             nf := 2 + int(hash2(k, 21, seed + 611) * 4.0)
             f := 0
@@ -386,6 +478,10 @@ func build_lots(h, n, cell_m, sea, lc, nav, slist, seed, road, n4) (js, stats) {
                         y1 = hy
                     }
                     streets = append(streets, "[" + str(int((px + ca * x0 - sa * y0) * 10.0)) + "," + str(int((py + sa * x0 + ca * y0) * 10.0)) + "," + str(int((px + ca * x1 - sa * y1) * 10.0)) + "," + str(int((py + sa * x1 + ca * y1) * 10.0)) + "]")
+                    stx0 = append(stx0, px + ca * x0 - sa * y0)
+                    sty0 = append(sty0, py + sa * x0 + ca * y0)
+                    stx1 = append(stx1, px + ca * x1 - sa * y1)
+                    sty1 = append(sty1, py + sa * x1 + ca * y1)
                 }
                 // the lots of the block: two rows along its long sides
                 lx0 := px
@@ -440,8 +536,63 @@ func build_lots(h, n, cell_m, sea, lc, nav, slist, seed, road, n4) (js, stats) {
             // main avenues: through the centre along the base axes (the city) or one main street (a town)
             if st.kind == "city" || st.kind == "town" {
                 hl := st.r * 0.95
+                avx0 = append(avx0, st.x - c * hl)
+                avy0 = append(avy0, st.y - s * hl)
+                avx1 = append(avx1, st.x + c * hl)
+                avy1 = append(avy1, st.y + s * hl)
+                if st.kind == "city" {
+                    avx0 = append(avx0, st.x + s * hl)
+                    avy0 = append(avy0, st.y - c * hl)
+                    avx1 = append(avx1, st.x - s * hl)
+                    avy1 = append(avy1, st.y + c * hl)
+                }
                 avenues = append(avenues, "[" + str(int((st.x - c * hl) * 10.0)) + "," + str(int((st.y - s * hl) * 10.0)) + "," + str(int((st.x + c * hl) * 10.0)) + "," + str(int((st.y + s * hl) * 10.0)) + "]")
                 if st.kind == "city" { avenues = append(avenues, "[" + str(int((st.x + s * hl) * 10.0)) + "," + str(int((st.y - c * hl) * 10.0)) + "," + str(int((st.x - s * hl) * 10.0)) + "," + str(int((st.y + c * hl) * 10.0)) + "]") }
+            }
+            // a lot that lies across a street of another district (the districts are turned against each other, so their street sides can run through a neighbour's blocks) is dropped: no building on a street
+            if len(stx0) > 0 {
+                drop := lots_on_streets(lxs, lys, lws, lds, lrs, stx0, sty0, stx1, sty1, sw * 0.5)
+                // the avenues too, which are twice as wide
+                if len(avx0) > 0 {
+                    drop2 := lots_on_streets(lxs, lys, lws, lds, lrs, avx0, avy0, avx1, avy1, sw)
+                    q2 := 0
+                    for q2 < len(drop) {
+                        if drop2[q2] == 1 { drop[q2] = 1 }
+                        q2 = q2 + 1
+                    }
+                }
+                nl := len(lxs)
+                kx := []float{}
+                ky := []float{}
+                kw := []float{}
+                kd := []float{}
+                kr := []int{}
+                kf := []int{}
+                kp := []int{}
+                q := 0
+                for q < nl {
+                    if drop[q] == 0 {
+                        kx = append(kx, lxs[q])
+                        ky = append(ky, lys[q])
+                        kw = append(kw, lws[q])
+                        kd = append(kd, lds[q])
+                        kr = append(kr, lrs[q])
+                        kf = append(kf, lfs[q])
+                        kp = append(kp, lps[q])
+                    } else {
+                        counts[lps[q]] = counts[lps[q]] - 1
+                        total = total - 1
+                        cap_pop = cap_pop - pop_capacity(lps[q], lfs[q])
+                    }
+                    q = q + 1
+                }
+                lxs = kx
+                lys = ky
+                lws = kw
+                lds = kd
+                lrs = kr
+                lfs = kf
+                lps = kp
             }
         }
         // bent main streets (an avenue bowed sideways, no more than 4% of the radius) and the links that join each road entering the settlement to the nearest avenue end
@@ -486,22 +637,28 @@ func build_lots(h, n, cell_m, sea, lc, nav, slist, seed, road, n4) (js, stats) {
         }
         // the church on the lot nearest the centre, and in towns and cities a civic building (school, hall, market) on the next nearest
         if len(lxs) > 0 && st.kind != "hamlet" {
-            bi := 0
+            bi := 0 - 1
             bd2 := 1000000000.0
+            bsc := 1.0
             q := 0
             for q < len(lxs) {
                 dd := (lxs[q] - st.x) * (lxs[q] - st.x) + (lys[q] - st.y) * (lys[q] - st.y)
                 if dd < bd2 {
-                    bd2 = dd
-                    bi = q
+                    // the church is 16 x 28 m, or smaller where the lot is tight against a street: a building never lies across one
+                    fs := fit_scale(lxs[q], lys[q], 16.0, 28.0, lrs[q], stx0, sty0, stx1, sty1, avx0, avy0, avx1, avy1, sw)
+                    if fs > 0.0 {
+                        bd2 = dd
+                        bi = q
+                        bsc = fs
+                    }
                 }
                 q = q + 1
             }
-            if lps[bi] != 6 && lps[bi] != 7 {
+            if bi >= 0 && lps[bi] != 6 && lps[bi] != 7 {
                 counts[lps[bi]] = counts[lps[bi]] - 1
                 lps[bi] = 8
-                lws[bi] = 16.0
-                lds[bi] = 28.0
+                lws[bi] = 16.0 * bsc
+                lds[bi] = 28.0 * bsc
                 lfs[bi] = 1
                 counts[8] = counts[8] + 1
             }
@@ -512,13 +669,18 @@ func build_lots(h, n, cell_m, sea, lc, nav, slist, seed, road, n4) (js, stats) {
                 for cc < nciv && wg < 6 {
                     bj := 0 - 1
                     bd3 := 1000000000.0
+                    csc := 1.0
                     q = 0
                     for q < len(lxs) {
                         if lps[q] != 8 && lps[q] != 9 {
                             dd := (lxs[q] - st.x) * (lxs[q] - st.x) + (lys[q] - st.y) * (lys[q] - st.y)
                             if dd < bd3 && dd > 2500.0 {
-                                bd3 = dd
-                                bj = q
+                                fs2 := fit_scale(lxs[q], lys[q], 40.0, 30.0, lrs[q], stx0, sty0, stx1, sty1, avx0, avy0, avx1, avy1, sw)
+                                if fs2 > 0.0 {
+                                    bd3 = dd
+                                    bj = q
+                                    csc = fs2
+                                }
                             }
                         }
                         q = q + 1
@@ -526,8 +688,8 @@ func build_lots(h, n, cell_m, sea, lc, nav, slist, seed, road, n4) (js, stats) {
                     if bj >= 0 {
                         counts[lps[bj]] = counts[lps[bj]] - 1
                         lps[bj] = 9
-                        lws[bj] = 40.0
-                        lds[bj] = 30.0
+                        lws[bj] = 40.0 * csc
+                        lds[bj] = 30.0 * csc
                         lfs[bj] = 2
                         counts[9] = counts[9] + 1
                         cc = cc + 1

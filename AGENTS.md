@@ -48,3 +48,6 @@ Check any change to these with `terroir gen --size 70 --settlements dense` and c
 
 ## Real terrain (0.17.0)
 `gen --heights FILE.asc` (`src/dem.src`): ESRI ASCII grid in metres, centred square window, bilinear resample, row 0 of the world is the south edge and the file's first row the north. It replaces `gen_base`; jitter is skipped and `--iterations` defaults to 0 so real relief is not reshaped. Memory is about 1 GB for a 50 km world from a 4-million-cell grid. The parse is machin `split`/`parse_float` per row: keep the 16 million cell cap.
+
+## Lots and streets (0.18.0)
+The districts of a town or city are turned against each other, so a block's street sides can run through a neighbouring district's blocks (seen on steppe seed 1 size 20 dense: 412 of 16155 lots across a street). `build_lots` now drops a lot with its centre, a corner or an edge middle more than 0.75 m inside any street or avenue segment of its settlement (`lots_on_streets`, bounding-box prefiltered, about +0.5 s at 50 km dense), and a church or civic building is shrunk until it clears them (`fit_scale`, steps of 15%). Streets that cross at a slant between districts are by design and stay (they are what a patchwork of districts looks like).

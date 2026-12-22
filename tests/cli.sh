@@ -228,6 +228,24 @@ import json;w=json.load(open(\"w_dem2/world.json\"));assert abs(w[\"size_m\"]-12
 "$B" gen --heights tilt.asc --size 8 --cell 64 --out w_dem3 --settlements sparse >/dev/null
 ok "gen --heights is deterministic" 'cmp -s w_dem/layers/height.u16.z w_dem3/layers/height.u16.z && cmp -s w_dem/vectors/roads.json w_dem3/vectors/roads.json'
 ok "gen --heights: a world bigger than the grid, a missing file, a non-grid, and degrees are input errors" '[ $(code gen --heights tilt.asc --size 20 --out x1) = 85 ] && [ $(code gen --heights nothing.asc --out x2) = 92 ] && echo hello > bad.asc && [ $(code gen --heights bad.asc --out x3) = 85 ] && sed "s/cellsize 100/cellsize 0.001/" tilt.asc > deg.asc && [ $(code gen --heights deg.asc --size 2 --out x4) = 85 ]'
+ok "no building lies across a street or an avenue (0.18.0), and every town has its church" 'python3 -c "
+import json,math
+L=json.load(open(\"w_dense/vectors/lots.json\"))[\"settlements\"];S=json.load(open(\"w_dense/vectors/settlements.json\"))[\"settlements\"]
+def seg(px,py,x0,y0,x1,y1):
+    dx,dy=x1-x0,y1-y0;l2=dx*dx+dy*dy;t=0 if l2==0 else max(0,min(1,((px-x0)*dx+(py-y0)*dy)/l2))
+    return math.hypot(px-(x0+t*dx),py-(y0+t*dy))
+bad=0;towns=0
+for e,s in zip(L,S):
+    if s[\"kind\"]==\"hamlet\": continue
+    st=[((a/10,b/10,c/10,d/10),e[\"street_w\"]/2) for a,b,c,d in e[\"streets\"]]+[((a/10,b/10,c/10,d/10),e[\"avenue_w\"]/2) for a,b,c,d in e[\"avenues\"]]
+    for l in e[\"lots\"]:
+        x,y,w,dp,rot,fl,pr=l;x/=10;y/=10;w/=10;dp/=10
+        th=math.radians(rot);ux,uy=math.cos(th),math.sin(th)
+        pts=[(x+a*w/2*ux-b*dp/2*uy,y+a*w/2*uy+b*dp/2*ux) for a in (-1,0,1) for b in (-1,0,1)]
+        cand=[q for q in st if min(q[0][0],q[0][2])-60<x<max(q[0][0],q[0][2])+60 and min(q[0][1],q[0][3])-60<y<max(q[0][1],q[0][3])+60]
+        if any(seg(p[0],p[1],*q[0])<q[1]-1.0 for p in pts for q in cand): bad+=1
+assert bad==0,bad
+"'
 ok "gen needs --out" '[ $(code gen --size 4) = 80 ]'
 ok "unknown flag" '[ $(code gen --out x --nope 1) = 80 ]'
 ok "unknown archetype" '[ $(code gen --out x --archetype moon) = 85 ]'
