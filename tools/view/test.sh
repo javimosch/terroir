@@ -111,3 +111,31 @@ a, b = Image.open(sys.argv[1] + "/st_with.png").convert("RGB"), Image.open(sys.a
 assert ImageChops.difference(a, b).getbbox() is not None, "beyond range the prop left a hole: no stand-in was drawn"
 print("ok   beyond the range a prop stands in as a block, so its lot is not a hole")
 P
+
+# trees: scattered from the cover layers within --tree-range, none with --tree-range 0
+TERROIR_TELEMETRY=0 ../../terroir gen --archetype highlands --size 12 --iterations 15 --seed 4 --out "$W/f" >/dev/null
+TCAM=$(python3 - "$W/f" <<'P'
+import json, sys, zlib
+d = sys.argv[1]; w = json.load(open(d + "/world.json")); n2 = w["n"] // 2; cell = w["cell_m"] * 2
+tc = zlib.decompress(open(d + "/layers/tree_conifer.u8.z", "rb").read()); tb = zlib.decompress(open(d + "/layers/tree_broadleaf.u8.z", "rb").read())
+best = None
+for j in range(8, n2 - 8, 3):
+    for i in range(8, n2 - 8, 3):
+        t = sum(tc[(j + b) * n2 + i + a] + tb[(j + b) * n2 + i + a] for a in range(7) for b in range(7))
+        if best is None or t > best[0]: best = (t, i, j)
+assert best[0] > 49 * 60, "no forest in the test world"
+print("%d,%d,90,200,-12" % ((best[1] + 3) * cell - 180, (best[2] + 3) * cell + 168))
+P
+)
+for R in 1700 0; do
+    (cd "$W" && xvfb-run -a -s "-screen 0 1280x720x24" "$OLDPWD/terroir-view" "$W/f" --size 1280x720 --cam "$TCAM" --tree-range $R --shot "t$R.png" >/dev/null 2>&1)
+done
+python3 - "$W" <<'P'
+import sys
+from PIL import Image, ImageChops, ImageStat
+a, b = Image.open(sys.argv[1] + "/t1700.png").convert("RGB"), Image.open(sys.argv[1] + "/t0.png").convert("RGB")
+box = ImageChops.difference(a, b).crop((0, 300, 1280, 720))
+changed = sum(1 for p in box.convert("L").getdata() if p > 6) / (1280 * 420)
+assert changed > 0.05, "trees were not drawn (only %.1f%% of the ground changed)" % (changed * 100)
+print("ok   trees are drawn within the range (%.0f%% of the ground view changes), and --tree-range 0 draws none" % (changed * 100))
+P

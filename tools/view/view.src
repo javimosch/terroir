@@ -1,6 +1,6 @@
 // terroir-view: a quick 3D fly-over of a terroir world. Reads the world folder directly (heights, land cover, rivers, roads, settlements, lots, names),
 // bakes the colours once, and draws chunked terrain meshes with distance levels, so the whole 50 km can be flown at speed.
-// It is a viewer, not a renderer: flat baked light, no trees, no water shading. See README.md in this folder.
+// It is a viewer, not a renderer: flat baked light, low-poly trees, no water shading. See README.md in this folder.
 
 extern "raylib" {
     header "raylib.h"
@@ -648,6 +648,150 @@ func build_lot_cell(w, ids, lotx, loty, lotw, lotd, lotr, lotf, lotp, skip) (mod
     model = LoadModelFromMesh(mesh)
 }
 
+// ---------- trees: low-poly conifers and broadleaf domes, scattered per 64 m cell from the baked cover, built per 512 m cell like the lots ----------
+func thash(a, b, c) (v) {
+    h := (a * 374761393 + b * 668265263 + c * 1274126177 + 144665) & 2147483647
+    h = ((h ^ (h >> 15)) * 2246822519) & 2147483647
+    h = ((h ^ (h >> 13)) * 3266489917) & 2147483647
+    h = h ^ (h >> 16)
+    v = float(h % 100000) / 100000.0
+}
+
+// one triangle with its own flat shade from a sun in the north-west and above; (a, b, c) counter-clockwise seen from outside
+func put_tri3(vbuf, cbuf, vi, ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b) (nv) {
+    ux := bx - ax
+    uy := by - ay
+    uz := bz - az
+    vx := cx - ax
+    vy := cy - ay
+    vz := cz - az
+    nx := uy * vz - uz * vy
+    ny := uz * vx - ux * vz
+    nz := ux * vy - uy * vx
+    nl := sqrt(nx * nx + ny * ny + nz * nz) + 0.000001
+    d := (nx * (0.0 - 0.45) + ny * 0.75 + nz * (0.0 - 0.48)) / nl
+    if d < 0.0 { d = 0.0 }
+    sh := 0.5 + 0.5 * d
+    cr := int(float(r) * sh)
+    cg := int(float(g) * sh)
+    cb := int(float(b) * sh)
+    nv = put_vert2(vbuf, cbuf, vi, ax, ay, az, cr, cg, cb)
+    nv = put_vert2(vbuf, cbuf, nv, bx, by, bz, cr, cg, cb)
+    nv = put_vert2(vbuf, cbuf, nv, cx, cy, cz, cr, cg, cb)
+}
+
+// all the trees of the square (sx, sz, size): conifer cover and broadleaf cover are 0..255 per 64 m cell (n2 x n2); a tree is skipped inside a settlement
+func build_tree_cell(w, tc, tb, n2, sx, sz, size, sl, maxper) (model, count) {
+    count = 0
+    model = Model{}
+    tcm := w.cell * 2.0
+    i0 := clampi(int(sx / tcm), 0, n2 - 1)
+    i1 := clampi(int((sx + size) / tcm) - 1, 0, n2 - 1)
+    j0 := clampi(int(sz / tcm), 0, n2 - 1)
+    j1 := clampi(int((sz + size) / tcm) - 1, 0, n2 - 1)
+    cap := (i1 - i0 + 1) * (j1 - j0 + 1) * maxper * 90
+    vbuf := alloc(cap * 12 + 12)
+    cbuf := alloc(cap * 4 + 4)
+    vi := 0
+    j := j0
+    for j <= j1 {
+        i := i0
+        for i <= i1 {
+            cf := float(byte_at(tc, j * n2 + i)) / 255.0
+            bf := float(byte_at(tb, j * n2 + i)) / 255.0
+            tot := cf + bf
+            mx := (float(i) + 0.5) * tcm
+            mz := (float(j) + 0.5) * tcm
+            if tot > 0.02 {
+                town := false
+                q := 0
+                for q < len(sl) {
+                    dx := sl[q].x - mx
+                    dz := sl[q].y - mz
+                    if dx * dx + dz * dz < sl[q].r * 0.9 * sl[q].r * 0.9 { town = true }
+                    q = q + 1
+                }
+                if !town {
+                    nt := tot * 1.25
+                    if nt > 1.0 { nt = 1.0 }
+                    n := int(nt * float(maxper) + 0.5)
+                    k := 0
+                    for k < n {
+                        x := (float(i) + thash(i, j, k * 3 + 1)) * tcm
+                        z := (float(j) + thash(i, j, k * 3 + 2)) * tcm
+                        conifer := thash(i, j, k * 7 + 5) * tot < cf
+                        sz2 := 0.7 + 0.6 * thash(i, j, k * 11 + 9)
+                        tone := 0.8 + 0.4 * thash(i, j, k * 13 + 7)
+                        y0 := ground_at(w, x, z)
+                        if y0 > w.sea + 1.0 {
+                            rot := thash(i, j, k * 17 + 3) * 6.2832
+                            if conifer {
+                                h := 14.0 * sz2
+                                rr := 2.75 * sz2
+                                cr := int(40.0 * tone)
+                                cg := int(96.0 * tone)
+                                cb := int(56.0 * tone)
+                                t := 0
+                                for t < 6 {
+                                    a0 := rot + float(t) * 1.0472
+                                    a1 := a0 + 1.0472
+                                    vi = put_tri3(vbuf, cbuf, vi, x + cos(a0) * rr, y0 + h * 0.1, z + sin(a0) * rr, x, y0 + h, z, x + cos(a1) * rr, y0 + h * 0.1, z + sin(a1) * rr, cr, cg, cb)
+                                    t = t + 1
+                                }
+                            } else {
+                                h := 9.0 * sz2
+                                rr := 4.25 * sz2
+                                cr := int(92.0 * tone)
+                                cg := int(132.0 * tone)
+                                cb := int(56.0 * tone)
+                                t := 0
+                                for t < 6 {
+                                    a0 := rot + float(t) * 1.0472
+                                    a1 := a0 + 1.0472
+                                    // lower ring (y 0.25 h, radius 0.55), middle ring (y 0.55 h, radius 1.0), upper ring (y 0.85 h, radius 0.6), crown point
+                                    lx0 := x + cos(a0) * rr * 0.55
+                                    lz0 := z + sin(a0) * rr * 0.55
+                                    lx1 := x + cos(a1) * rr * 0.55
+                                    lz1 := z + sin(a1) * rr * 0.55
+                                    mx0 := x + cos(a0) * rr
+                                    mz0 := z + sin(a0) * rr
+                                    mx1 := x + cos(a1) * rr
+                                    mz1 := z + sin(a1) * rr
+                                    ux0 := x + cos(a0) * rr * 0.6
+                                    uz0 := z + sin(a0) * rr * 0.6
+                                    ux1 := x + cos(a1) * rr * 0.6
+                                    uz1 := z + sin(a1) * rr * 0.6
+                                    ya := y0 + h * 0.25
+                                    yb := y0 + h * 0.55
+                                    yc := y0 + h * 0.85
+                                    vi = put_tri3(vbuf, cbuf, vi, lx0, ya, lz0, mx0, yb, mz0, lx1, ya, lz1, cr, cg, cb)
+                                    vi = put_tri3(vbuf, cbuf, vi, lx1, ya, lz1, mx0, yb, mz0, mx1, yb, mz1, cr, cg, cb)
+                                    vi = put_tri3(vbuf, cbuf, vi, mx0, yb, mz0, ux0, yc, uz0, mx1, yb, mz1, cr, cg, cb)
+                                    vi = put_tri3(vbuf, cbuf, vi, mx1, yb, mz1, ux0, yc, uz0, ux1, yc, uz1, cr, cg, cb)
+                                    vi = put_tri3(vbuf, cbuf, vi, ux0, yc, uz0, x, y0 + h, z, ux1, yc, uz1, cr, cg, cb)
+                                    t = t + 1
+                                }
+                            }
+                            count = count + 1
+                        }
+                        k = k + 1
+                    }
+                }
+            }
+            i = i + 1
+        }
+        j = j + 1
+    }
+    if count == 0 {
+        free(vbuf)
+        free(cbuf)
+        return model, count
+    }
+    mesh := Mesh{vi, vi / 3, vbuf, cbuf, 0, 0}
+    UploadMesh(mesh, false)
+    model = LoadModelFromMesh(mesh)
+}
+
 // TERROIR_VIEW_MEM=1 prints the resident memory at stages, to find what a big world costs
 func memline(tag) {
     if len(env("TERROIR_VIEW_MEM")) == 0 { return }
@@ -761,6 +905,7 @@ func main() {
     cam_pitch := 0.0
     // flags win over the preset, the preset over scene.json, scene.json over these defaults (a negative number means not given)
     prop_range0 := 0.0 - 1.0
+    tree_range0 := 0.0 - 1.0
     mid_range0 := 0.0 - 1.0
     far_range0 := 0.0 - 1.0
     preset := "full"
@@ -783,6 +928,9 @@ func main() {
             i = i + 1
         } else if a[i] == "--prop-range" && i + 1 < len(a) {
             prop_range0 = parse_float(a[i + 1])
+            i = i + 1
+        } else if a[i] == "--tree-range" && i + 1 < len(a) {
+            tree_range0 = parse_float(a[i + 1])
             i = i + 1
         } else if a[i] == "--tour" && i + 1 < len(a) {
             tour = parse_float(a[i + 1])
@@ -830,13 +978,17 @@ func main() {
     if len(scene) > 0 {
         skipped := []string{}
         if len(jstr(scene, ".fx.fog.density")) > 0 || len(jstr(scene, ".fx.sun.energy")) > 0 || len(jstr(scene, ".fx.rain.intensity")) > 0 { skipped = append(skipped, "fx") }
-        if len(jstr(scene, ".trees.range_m")) > 0 || len(jstr(scene, ".trees.max_per_cell")) > 0 { skipped = append(skipped, "trees") }
+        if len(jstr(scene, ".trees.models.conifer")) > 0 || len(jstr(scene, ".trees.models.broadleaf")) > 0 { skipped = append(skipped, "trees.models (procedural trees are drawn instead)") }
         if len(jstr(scene, ".presets." + preset + ".render_scale")) > 0 { skipped = append(skipped, "render_scale") }
         if len(jstr(scene, ".presets." + preset + ".texture_max_px")) > 0 { skipped = append(skipped, "texture_max_px") }
         if len(jstr(scene, ".presets." + preset + ".filter")) > 0 { skipped = append(skipped, "filter") }
         if len(skipped) > 0 { eprintln("scene.json: not drawn by terroir-view: " + join(skipped, ", ")) }
     }
     if prop_range0 < 0.0 { prop_range0 = scene_num(scene, preset, ".lod.near_m", 500.0) }
+    if tree_range0 < 0.0 { tree_range0 = scene_num(scene, preset, ".trees.range_m", 1700.0) }
+    tree_max := int(scene_num(scene, preset, ".trees.max_per_cell", 14.0))
+    if tree_max < 1 { tree_max = 1 }
+    if tree_max > 40 { tree_max = 40 }
     if mid_range0 < 0.0 { mid_range0 = scene_num(scene, preset, ".lod.mid_m", 5000.0) }
     if far_range0 < 0.0 { far_range0 = scene_num(scene, preset, ".lod.far_m", 30000.0) }
     hmin := jf(wj, ".h_min")
@@ -865,6 +1017,10 @@ func main() {
         eprintln("cannot read the land cover or lake layer")
         exit(3)
     }
+    n2t := w.n / 2
+    tcov := zlib_decompress(read_file_bytes(dir + "/layers/tree_conifer.u8.z"))
+    tbov := zlib_decompress(read_file_bytes(dir + "/layers/tree_broadleaf.u8.z"))
+    have_trees := len(tcov) == n2t * n2t && len(tbov) == n2t * n2t && tree_range0 > 0.0
     w.cbuf = alloc(m * 3)
     sl := parse(read_file(dir + "/vectors/settlements.json"), VPtList{}).settlements
     rivers := parse(read_file(dir + "/vectors/rivers.json"), VRiverFile{}).rivers
@@ -1117,6 +1273,10 @@ func main() {
     mid_range := mid_range0
     far_range := far_range0
     cell_budget := 8
+    tmodels := []Model{}
+    tcell_model := make([]int, ncell * ncell)
+    tree_range := tree_range0
+    show_trees := have_trees
     if shot != "" { cell_budget = 100000 }
     cells_drawn := 0
     far_drawn := 0
@@ -1281,6 +1441,39 @@ func main() {
                 pq = pq + 1
             }
         }
+        // trees: the 512 m cells within the tree range, built on first sight (counted in the same per-frame budget)
+        if show_trees {
+            tr2 := tree_range * tree_range
+            tx0 := clampi(int((px - tree_range) / cell_m), 0, ncell - 1)
+            tx1 := clampi(int((px + tree_range) / cell_m), 0, ncell - 1)
+            ty0 := clampi(int((pz - tree_range) / cell_m), 0, ncell - 1)
+            ty1 := clampi(int((pz + tree_range) / cell_m), 0, ncell - 1)
+            tbuilt := 0
+            tcy := ty0
+            for tcy <= ty1 {
+                tcx := tx0
+                for tcx <= tx1 {
+                    tci := tcy * ncell + tcx
+                    tcx = tcx + 1
+                    tdx := (float(tci % ncell) + 0.5) * cell_m - px
+                    tdz := (float(tci / ncell) + 0.5) * cell_m - pz
+                    if tdx * tdx + tdz * tdz > tr2 + cell_m * cell_m { continue }
+                    if tdx * fx + tdz * fz < 0.0 - 900.0 { continue }
+                    if tcell_model[tci] == 0 && tbuilt < cell_budget {
+                        tmodel, tcnt := build_tree_cell(w, tcov, tbov, n2t, float(tci % ncell) * cell_m, float(tci / ncell) * cell_m, cell_m, sl, tree_max)
+                        tbuilt = tbuilt + 1
+                        if tcnt == 0 {
+                            tcell_model[tci] = -1
+                        } else {
+                            tmodels = append(tmodels, tmodel)
+                            tcell_model[tci] = len(tmodels)
+                        }
+                    }
+                    if tcell_model[tci] > 0 { DrawModel(tmodels[tcell_model[tci] - 1], v3(0.0, 0.0, 0.0), 1.0, col(255, 255, 255)) }
+                }
+                tcy = tcy + 1
+            }
+        }
         cells_drawn = 0
         far_drawn = 0
         if show_lots {
@@ -1426,7 +1619,7 @@ func main() {
             DrawRectangle(0, wy - 96, 760, 96, colt(0, 0, 0, 130))
             DrawText("mouse look   W A S D move   Q / E down / up   Shift x8   Ctrl x40   wheel: base speed", 10, wy - 88, 16, col(255, 255, 255))
             DrawText("N names   L lots   P props   G stay above ground   O overview of the whole map   H this help   Esc quit", 10, wy - 64, 16, col(255, 255, 255))
-            DrawText("a viewer, not a renderer: baked light, no trees. The map is 50 km: Ctrl + W crosses it in about 12 s at the base speed", 10, wy - 40, 16, col(200, 215, 230))
+            DrawText("a viewer, not a renderer: baked light, flat low-poly trees. The map is 50 km: Ctrl + W crosses it in about 12 s at the base speed", 10, wy - 40, 16, col(200, 215, 230))
         }
         EndDrawing()
         // --state FILE: the camera and the toggles, rewritten every frame, so a script can check what real key and mouse input did

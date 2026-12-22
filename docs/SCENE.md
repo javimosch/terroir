@@ -75,4 +75,4 @@ A preset overrides cost, never content: `render_scale` (fraction of the window t
 ## Next
 1. ~~`terroir-view` reads `scene.json` (lod, presets) instead of flags.~~ Done for `lod`, the props file and `--preset`; flags still win.
 2. ~~A Godot reader, measured on the 1 km2 city, then a second look at this file.~~ Draft 0 is in `tools/godot/` (109 fps with game-version models, 59 with the full ones; streamed chunks and the pixel preset since). The second look: `lod`, `fx.fog`, `fx.sun`, `fx.sky.horizon` and `render_scale` all mapped without change; `filter: nearest` maps to stretching a shrunk SubViewport with nearest filtering, so `render_scale` there is a whole-number shrink.
-3. Trees and fx in `terroir-view`, since they are the layers with no reader yet.
+3. Trees (done in 0.18: procedural low-poly trees from the cover, `trees.models` still not loaded) and fx in `terroir-view`, since they are the layers with no reader yet.
