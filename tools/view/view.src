@@ -67,6 +67,13 @@ extern "rlgl" {
     fn rlTranslatef(f32, f32, f32)
     fn rlRotatef(f32, f32, f32, f32)
     fn rlSetMatrixProjection(Matrix)
+    fn rlBegin(i32)
+    fn rlEnd()
+    fn rlColor4ub(u8, u8, u8, u8)
+    fn rlVertex3f(f32, f32, f32)
+    fn rlDisableDepthMask()
+    fn rlDrawRenderBatchActive()
+    fn rlEnableDepthMask()
 }
 
 type VPt struct {
@@ -689,8 +696,113 @@ func put_tri3(vbuf, cbuf, vi, ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b) (nv) 
     nv = put_vert2(vbuf, cbuf, nv, cx, cy, cz, cr, cg, cb)
 }
 
+func tree_is_town(sl, mx, mz) (town) {
+    town = false
+    q := 0
+    for q < len(sl) {
+        dx := sl[q].x - mx
+        dz := sl[q].y - mz
+        if dx * dx + dz * dz < sl[q].r * 0.9 * sl[q].r * 0.9 { town = true }
+        q = q + 1
+    }
+}
+
+// the trees of one 64 m cell that will be drawn as glb models (only the kinds that have a model), from the same hashes as build_tree_cell, appended at slot n of the
+// arrays (position, ground height, turn in degrees, target height in metres, kind 0 conifer 1 broadleaf); returns the new count, or -1 when they would not fit under cap
+func zone_cell(w, tc, tb, n2, sl, i, j, maxper, use_c, use_b, zx, zz, zy, zr, zh, zk, n, cap) (m) {
+    m = n
+    tcm := w.cell * 2.0
+    cf := float(byte_at(tc, j * n2 + i)) / 255.0
+    bf := float(byte_at(tb, j * n2 + i)) / 255.0
+    tot := cf + bf
+    if tot <= 0.02 { return m }
+    if tree_is_town(sl, (float(i) + 0.5) * tcm, (float(j) + 0.5) * tcm) { return m }
+    nt := tot * 1.25
+    if nt > 1.0 { nt = 1.0 }
+    cnt := int(nt * float(maxper) + 0.5)
+    k := 0
+    for k < cnt {
+        conifer := thash(i, j, k * 7 + 5) * tot < cf
+        if (conifer && use_c) || (!conifer && use_b) {
+            x := (float(i) + thash(i, j, k * 3 + 1)) * tcm
+            z := (float(j) + thash(i, j, k * 3 + 2)) * tcm
+            sz2 := 0.7 + 0.6 * thash(i, j, k * 11 + 9)
+            y0 := ground_at(w, x, z)
+            if y0 > w.sea + 1.0 {
+                zx[m] = x
+                zz[m] = z
+                zy[m] = y0
+                zr[m] = thash(i, j, k * 17 + 3) * 360.0
+                if conifer {
+                    zh[m] = 14.0 * sz2
+                    zk[m] = 0
+                } else {
+                    zh[m] = 9.0 * sz2
+                    zk[m] = 1
+                }
+                m = m + 1
+            }
+        }
+        k = k + 1
+    }
+    if m > cap { m = 0 - 1 }
+}
+
+// the model zone around the 64 m cell (ci, cj): the cells whose centre is within radius, nearest first, while their trees fit under cap; marks them in flags and lists them in zcell
+func zone_build(w, tc, tb, n2, sl, maxper, use_c, use_b, ci, cj, radius, cap, zx, zz, zy, zr, zh, zk, zcell, flags) (n, nc) {
+    tcm := w.cell * 2.0
+    ccx := (float(ci) + 0.5) * tcm
+    ccz := (float(cj) + 0.5) * tcm
+    rc := int(radius / tcm) + 1
+    cc := []int{}
+    cd := []float{}
+    dj := 0 - rc
+    for dj <= rc {
+        di := 0 - rc
+        for di <= rc {
+            i := ci + di
+            j := cj + dj
+            if i >= 0 && j >= 0 && i < n2 && j < n2 {
+                ex := (float(i) + 0.5) * tcm - ccx
+                ez := (float(j) + 0.5) * tcm - ccz
+                d := ex * ex + ez * ez
+                if d <= radius * radius {
+                    p := len(cc)
+                    cc = append(cc, j * n2 + i)
+                    cd = append(cd, d)
+                    for p > 0 && cd[p - 1] > cd[p] {
+                        t := cd[p - 1]
+                        cd[p - 1] = cd[p]
+                        cd[p] = t
+                        u := cc[p - 1]
+                        cc[p - 1] = cc[p]
+                        cc[p] = u
+                        p = p - 1
+                    }
+                }
+            }
+            di = di + 1
+        }
+        dj = dj + 1
+    }
+    n = 0
+    nc = 0
+    q := 0
+    for q < len(cc) {
+        m := zone_cell(w, tc, tb, n2, sl, cc[q] % n2, cc[q] / n2, maxper, use_c, use_b, zx, zz, zy, zr, zh, zk, n, cap)
+        if m < 0 { break }
+        if m > n {
+            n = m
+            zcell[nc] = cc[q]
+            flags[cc[q]] = 1
+            nc = nc + 1
+        }
+        q = q + 1
+    }
+}
+
 // all the trees of the square (sx, sz, size): conifer cover and broadleaf cover are 0..255 per 64 m cell (n2 x n2); a tree is skipped inside a settlement
-func build_tree_cell(w, tc, tb, n2, sx, sz, size, sl, maxper) (model, count) {
+func build_tree_cell(w, tc, tb, n2, sx, sz, size, sl, maxper, flags, use_c, use_b) (model, count) {
     count = 0
     model = Model{}
     tcm := w.cell * 2.0
@@ -712,14 +824,7 @@ func build_tree_cell(w, tc, tb, n2, sx, sz, size, sl, maxper) (model, count) {
             mx := (float(i) + 0.5) * tcm
             mz := (float(j) + 0.5) * tcm
             if tot > 0.02 {
-                town := false
-                q := 0
-                for q < len(sl) {
-                    dx := sl[q].x - mx
-                    dz := sl[q].y - mz
-                    if dx * dx + dz * dz < sl[q].r * 0.9 * sl[q].r * 0.9 { town = true }
-                    q = q + 1
-                }
+                town := tree_is_town(sl, mx, mz)
                 if !town {
                     nt := tot * 1.25
                     if nt > 1.0 { nt = 1.0 }
@@ -732,7 +837,9 @@ func build_tree_cell(w, tc, tb, n2, sx, sz, size, sl, maxper) (model, count) {
                         sz2 := 0.7 + 0.6 * thash(i, j, k * 11 + 9)
                         tone := 0.8 + 0.4 * thash(i, j, k * 13 + 7)
                         y0 := ground_at(w, x, z)
-                        if y0 > w.sea + 1.0 {
+                        // a tree that is drawn as a glb model near the camera is left out of the mesh (its 64 m cell is flagged, and its kind has a model)
+                        skipm := ((conifer && use_c) || (!conifer && use_b)) && flags[j * n2 + i] == 1
+                        if y0 > w.sea + 1.0 && !skipm {
                             rot := thash(i, j, k * 17 + 3) * 6.2832
                             if conifer {
                                 h := 14.0 * sz2
@@ -799,6 +906,82 @@ func build_tree_cell(w, tc, tb, n2, sx, sz, size, sl, maxper) (model, count) {
     mesh := Mesh{vi, vi / 3, vbuf, cbuf, 0, 0}
     UploadMesh(mesh, false)
     model = LoadModelFromMesh(mesh)
+}
+
+// ---------- fx: scene.json colours are linear RGB 0..1, the screen wants sRGB bytes ----------
+func srgb8(v) (r) {
+    x := clampf(v, 0.0, 1.0)
+    r = int(pow(x, 0.45454545) * 255.0 + 0.5)
+}
+
+// one channel (i = 0, 1, 2) of a colour array in scene.json as an sRGB byte, def when absent
+func fx_chan(scene, path, i, def) (v) {
+    t := jstr(scene, path + "[" + str(i) + "]")
+    v = def
+    if len(t) > 0 { v = srgb8(parse_float(t)) }
+}
+
+// a flat camera-facing quad at view depth d, centred vo up from the view axis, with one colour at its top edge and one at its bottom: used for the fog layers and the sky
+func fx_quad(px, py, pz, fx, fy, fz, rx, ry, rz, ux, uy, uz, hw, hh, vo, d, tr, tg, tb, br, bg, bb, a) {
+    cx := px + fx * d + ux * vo
+    cy := py + fy * d + uy * vo
+    cz := pz + fz * d + uz * vo
+    rlBegin(7)
+    rlColor4ub(br, bg, bb, a)
+    rlVertex3f(cx - rx * hw - ux * hh, cy - ry * hw - uy * hh, cz - rz * hw - uz * hh)
+    rlColor4ub(br, bg, bb, a)
+    rlVertex3f(cx + rx * hw - ux * hh, cy + ry * hw - uy * hh, cz + rz * hw - uz * hh)
+    rlColor4ub(tr, tg, tb, a)
+    rlVertex3f(cx + rx * hw + ux * hh, cy + ry * hw + uy * hh, cz + rz * hw + uz * hh)
+    rlColor4ub(tr, tg, tb, a)
+    rlVertex3f(cx - rx * hw + ux * hh, cy - ry * hw + uy * hh, cz - rz * hw + uz * hh)
+    rlEnd()
+}
+
+// depth fog without a shader: nlay translucent quads across the view at growing depths, drawn after the scene with the depth test on and the depth write off, so
+// each one covers only what lies behind it; the alphas make the stack come out, in steps, as 1 - exp(-density * depth). Then the sky is drawn as a quad at the far plane, which
+// the depth test keeps off everything that was drawn. Returns the number of layers.
+func fx_fog_and_sky(px, py, pz, fx, fy, fz, aspect, far, den, fr, fg, fb, sr, sg, sb, hr, hg, hb) (n) {
+    rx := 0.0 - fz
+    rz := fx
+    rl := sqrt(rx * rx + rz * rz) + 0.000001
+    rx = rx / rl
+    rz = rz / rl
+    ry := 0.0
+    ux := ry * fz - rz * fy
+    uy := rz * fx - rx * fz
+    uz := rx * fy - ry * fx
+    th := tan(33.0 * 3.14159265 / 180.0) * 1.03
+    rlDisableDepthMask()
+    n = 0
+    if den > 0.0 {
+        // layer k sits where the fog fraction reaches fmax * k / nlay and takes the stack to the middle of that step (the last one to fmax), so a surface is off by at most half a step
+        nlay := 12
+        fmax := 0.98
+        before := 0.0
+        k := 0
+        for k < nlay {
+            d := 0.0 - log(1.0 - fmax * float(k) / float(nlay)) / den
+            if d < 6.0 { d = 6.0 }
+            if d > far * 0.9 { d = far * 0.9 }
+            after := fmax * (float(k) + 0.5) / float(nlay)
+            if k == nlay - 1 { after = fmax }
+            a := 1.0 - (1.0 - after) / (1.0 - before)
+            ab := int(a * 255.0 + 0.5)
+            if ab > 0 {
+                fx_quad(px, py, pz, fx, fy, fz, rx, ry, rz, ux, uy, uz, d * th * aspect, d * th, 0.0, d, fr, fg, fb, fr, fg, fb, ab)
+                n = n + 1
+            }
+            before = after
+            k = k + 1
+        }
+    }
+    rlDrawRenderBatchActive()
+    sd := far * 0.97
+    fx_quad(px, py, pz, fx, fy, fz, rx, ry, rz, ux, uy, uz, sd * th * aspect, sd * th * 0.5, sd * th * 0.5, sd, sr, sg, sb, hr, hg, hb, 255)
+    fx_quad(px, py, pz, fx, fy, fz, rx, ry, rz, ux, uy, uz, sd * th * aspect, sd * th * 0.5, 0.0 - sd * th * 0.5, sd, hr, hg, hb, hr, hg, hb, 255)
+    rlDrawRenderBatchActive()
+    rlEnableDepthMask()
 }
 
 // TERROIR_VIEW_MEM=1 prints the resident memory at stages, to find what a big world costs
@@ -895,7 +1078,7 @@ func label_street(cam, occ, font, px, py, pz, ux, uy, text, size, r, g, b, maxd,
 func main() {
     a := args()
     if len(a) < 2 || a[1] == "--help" || a[1] == "-h" {
-        println("usage: terroir-view WORLD_DIR [--size WxH] [--cam X,Y,ALT,YAW,PITCH] [--shot FILE] [--tour SECONDS] [--state FILE] [--prop-range M] [--mid-range M] [--far-range M] [--preset NAME] [--tree-range M] [--render-scale X] [--filter linear|nearest]")
+        println("usage: terroir-view WORLD_DIR [--size WxH] [--cam X,Y,ALT,YAW,PITCH] [--shot FILE] [--tour SECONDS] [--state FILE] [--prop-range M] [--mid-range M] [--far-range M] [--preset NAME] [--tree-range M] [--tree-model-range M] [--tree-model-max N] [--render-scale X] [--filter linear|nearest]")
         println("  WORLD_DIR is a folder made by `terroir gen`. Mouse looks, W A S D move, Q E down/up, Shift x8, Ctrl x40, wheel changes the base speed,")
         println("  N names, L lots, P props, H help, G stay above the ground, O overview, Esc quits. --shot renders one frame to a PNG and exits; --tour flies a loop and prints the frame times.")
         return
@@ -915,6 +1098,8 @@ func main() {
     // flags win over the preset, the preset over scene.json, scene.json over these defaults (a negative number means not given)
     prop_range0 := 0.0 - 1.0
     tree_range0 := 0.0 - 1.0
+    tmodel_range0 := 0.0 - 1.0
+    tmodel_max0 := 0 - 1
     rscale0 := 0.0 - 1.0
     filter0 := ""
     mid_range0 := 0.0 - 1.0
@@ -948,6 +1133,12 @@ func main() {
             i = i + 1
         } else if a[i] == "--tree-range" && i + 1 < len(a) {
             tree_range0 = parse_float(a[i + 1])
+            i = i + 1
+        } else if a[i] == "--tree-model-range" && i + 1 < len(a) {
+            tmodel_range0 = parse_float(a[i + 1])
+            i = i + 1
+        } else if a[i] == "--tree-model-max" && i + 1 < len(a) {
+            tmodel_max0 = int(parse_float(a[i + 1]))
             i = i + 1
         } else if a[i] == "--tour" && i + 1 < len(a) {
             tour = parse_float(a[i + 1])
@@ -994,12 +1185,34 @@ func main() {
     }
     if len(scene) > 0 {
         skipped := []string{}
-        if len(jstr(scene, ".fx.fog.density")) > 0 || len(jstr(scene, ".fx.sun.energy")) > 0 || len(jstr(scene, ".fx.rain.intensity")) > 0 { skipped = append(skipped, "fx") }
-        if len(jstr(scene, ".trees.models.conifer")) > 0 || len(jstr(scene, ".trees.models.broadleaf")) > 0 { skipped = append(skipped, "trees.models (procedural trees are drawn instead)") }
+        if len(jstr(scene, ".fx.sun")) > 0 { skipped = append(skipped, "fx.sun") }
+        if len(jstr(scene, ".fx.rain")) > 0 { skipped = append(skipped, "fx.rain") }
+        if jstr(scene, ".fx.emissive") == "true" { skipped = append(skipped, "fx.emissive") }
         if len(jstr(scene, ".presets." + preset + ".texture_max_px")) > 0 { skipped = append(skipped, "texture_max_px") }
         if len(skipped) > 0 { eprintln("scene.json: not drawn by terroir-view: " + join(skipped, ", ")) }
     }
     if prop_range0 < 0.0 { prop_range0 = scene_num(scene, preset, ".lod.near_m", 500.0) }
+    // fx.sky and fx.fog (linear RGB in the file, sRGB bytes here); fog_den 0 means no fog drawn
+    sky_given := len(jstr(scene, ".fx.sky.top[0]")) > 0 || len(jstr(scene, ".fx.sky.horizon[0]")) > 0
+    sky_t := make([]int, 3)
+    sky_h := make([]int, 3)
+    fog_c := make([]int, 3)
+    fog_den := 0.0
+    tq := 0
+    for tq < 3 {
+        tdef := []int{96, 140, 196}
+        hdef := []int{196, 212, 224}
+        sky_t[tq] = fx_chan(scene, ".fx.sky.top", tq, tdef[tq])
+        sky_h[tq] = fx_chan(scene, ".fx.sky.horizon", tq, hdef[tq])
+        tq = tq + 1
+    }
+    if len(jstr(scene, ".fx.fog.density")) > 0 { fog_den = parse_float(jstr(scene, ".fx.fog.density")) }
+    if fog_den < 0.0 { fog_den = 0.0 }
+    tq = 0
+    for tq < 3 {
+        fog_c[tq] = fx_chan(scene, ".fx.fog.colour", tq, sky_h[tq])
+        tq = tq + 1
+    }
     if tree_range0 < 0.0 { tree_range0 = scene_num(scene, preset, ".trees.range_m", 1700.0) }
     if rscale0 < 0.0 { rscale0 = scene_num(scene, preset, ".render_scale", 1.0) }
     if rscale0 < 0.1 { rscale0 = 0.1 }
@@ -1310,6 +1523,63 @@ func main() {
     mid_range := mid_range0
     far_range := far_range0
     cell_budget := 8
+    // trees.models: glb models for the trees nearest the camera, from the same scatter as the procedural trees (which are left out of the mesh where a model is drawn)
+    tm_range := tmodel_range0
+    if tm_range < 0.0 { tm_range = scene_num(scene, preset, ".trees.model_range_m", 160.0) }
+    tm_max := tmodel_max0
+    if tm_max < 0 { tm_max = int(scene_num(scene, preset, ".trees.model_max", 120.0)) }
+    if tm_range > 500.0 { tm_range = 500.0 }
+    if tm_max > 400 { tm_max = 400 }
+    tmod := []Model{}
+    tm_h := []float{}
+    tm_min := []float{}
+    tm_idx := []int{0 - 1, 0 - 1}
+    tkn := 0
+    for tkn < 2 {
+        tkname := "conifer"
+        if tkn == 1 { tkname = "broadleaf" }
+        tkpath := jstr(scene, ".trees.models." + tkname)
+        if len(tkpath) > 0 {
+            tkfull := dir + "/" + tkpath
+            tkok := false
+            if file_size(tkfull) > 0 {
+                tkm := LoadModel(tkfull)
+                tkb := GetModelBoundingBox(tkm)
+                if tkb.max.y - tkb.min.y > 0.001 {
+                    tm_idx[tkn] = len(tmod)
+                    tmod = append(tmod, tkm)
+                    tm_h = append(tm_h, tkb.max.y - tkb.min.y)
+                    tm_min = append(tm_min, tkb.min.y)
+                    tkok = true
+                }
+            }
+            if !tkok { eprintln("scene.json: trees.models." + tkname + " (" + tkfull + ") is missing or unreadable: procedural " + tkname + " trees are drawn instead") }
+        }
+        tkn = tkn + 1
+    }
+    tm_use_c := tm_idx[0] >= 0
+    tm_use_b := tm_idx[1] >= 0
+    tm_on := have_trees && (tm_use_c || tm_use_b) && tm_range > 0.0 && tm_max > 0
+    if !tm_on {
+        tm_use_c = false
+        tm_use_b = false
+    }
+    zx := make([]float, tm_max + 48)
+    zz := make([]float, tm_max + 48)
+    zy := make([]float, tm_max + 48)
+    zr := make([]float, tm_max + 48)
+    zh := make([]float, tm_max + 48)
+    zk := make([]int, tm_max + 48)
+    zcell := make([]int, 2048)
+    zflags := make([]int, 1)
+    if tm_on { zflags = make([]int, n2t * n2t) }
+    zn := 0
+    znc := 0
+    zi_last := 0 - 1
+    zj_last := 0 - 1
+    tm_drawn := 0
+    fog_n := 0
+    tstale := make([]int, ncell * ncell)
     tmodels := []Model{}
     tcell_model := make([]int, ncell * ncell)
     tree_range := tree_range0
@@ -1372,7 +1642,10 @@ func main() {
                 pitch = 0.0 - 1.45
             }
         }
-        if tour > 0.0 {
+        if tour > 0.0 && camset {
+            // --tour with --cam: hover at the camera for the time given, to measure one view
+            if GetTime() - t_start > tour { done = true }
+        } else if tour > 0.0 {
             // a loop over the map, low over the ridges and then high over the whole of it
             tt := (GetTime() - t_start) / tour
             ang := tt * 6.2831853
@@ -1436,11 +1709,17 @@ func main() {
         camv := Camera3D{v3(px, py, pz), v3(px + fx, py + fy, pz + fz), v3(0.0, 1.0, 0.0), 66.0, 0}
         BeginDrawing()
         if use_rt { BeginTextureMode(rt) }
-        ClearBackground(col(150, 184, 214))
-        if use_rt {
-            DrawRectangleGradientV(0, 0, rw, rh / 2, col(96, 140, 196), col(196, 212, 224))
+        if fog_den > 0.0 {
+            ClearBackground(col(fog_c[0], fog_c[1], fog_c[2]))
+        } else if sky_given {
+            ClearBackground(col(sky_h[0], sky_h[1], sky_h[2]))
         } else {
-            DrawRectangleGradientV(0, 0, wx, wy / 2, col(96, 140, 196), col(196, 212, 224))
+            ClearBackground(col(150, 184, 214))
+        }
+        if use_rt {
+            DrawRectangleGradientV(0, 0, rw, rh / 2, col(sky_t[0], sky_t[1], sky_t[2]), col(sky_h[0], sky_h[1], sky_h[2]))
+        } else {
+            DrawRectangleGradientV(0, 0, wx, wy / 2, col(sky_t[0], sky_t[1], sky_t[2]), col(sky_h[0], sky_h[1], sky_h[2]))
         }
         BeginMode3D(camv)
         rlSetMatrixProjection(pm)
@@ -1484,6 +1763,39 @@ func main() {
             }
         }
         // trees: the 512 m cells within the tree range, built on first sight (counted in the same per-frame budget)
+        if show_trees && tm_on {
+            tcm := w.cell * 2.0
+            zi := clampi(int(px / tcm), 0, n2t - 1)
+            zj := clampi(int(pz / tcm), 0, n2t - 1)
+            if zi != zi_last || zj != zj_last {
+                oc := []int{}
+                zq := 0
+                for zq < znc {
+                    oc = append(oc, zcell[zq])
+                    zflags[zcell[zq]] = 0
+                    zq = zq + 1
+                }
+                zn, znc = zone_build(w, tcov, tbov, n2t, sl, tree_max, tm_use_c, tm_use_b, zi, zj, tm_range, tm_max, zx, zz, zy, zr, zh, zk, zcell, zflags)
+                inold := make(map[int]int)
+                zq = 0
+                for zq < len(oc) {
+                    inold[oc[zq]] = 1
+                    if zflags[oc[zq]] == 0 {
+                        tstale[clampi(int((float(oc[zq] / n2t) + 0.5) * tcm / cell_m), 0, ncell - 1) * ncell + clampi(int((float(oc[zq] % n2t) + 0.5) * tcm / cell_m), 0, ncell - 1)] = 1
+                    }
+                    zq = zq + 1
+                }
+                zq = 0
+                for zq < znc {
+                    if !has(inold, zcell[zq]) {
+                        tstale[clampi(int((float(zcell[zq] / n2t) + 0.5) * tcm / cell_m), 0, ncell - 1) * ncell + clampi(int((float(zcell[zq] % n2t) + 0.5) * tcm / cell_m), 0, ncell - 1)] = 1
+                    }
+                    zq = zq + 1
+                }
+                zi_last = zi
+                zj_last = zj
+            }
+        }
         if show_trees {
             tr2 := tree_range * tree_range
             tx0 := clampi(int((px - tree_range) / cell_m), 0, ncell - 1)
@@ -1501,8 +1813,14 @@ func main() {
                     tdz := (float(tci / ncell) + 0.5) * cell_m - pz
                     if tdx * tdx + tdz * tdz > tr2 + cell_m * cell_m { continue }
                     if tdx * fx + tdz * fz < 0.0 - 900.0 { continue }
+                    // a cell whose model zone changed is rebuilt (the old mesh is drawn until there is budget for the new one)
+                    if tstale[tci] == 1 && tbuilt < cell_budget {
+                        if tcell_model[tci] > 0 { UnloadModel(tmodels[tcell_model[tci] - 1]) }
+                        tcell_model[tci] = 0
+                        tstale[tci] = 0
+                    }
                     if tcell_model[tci] == 0 && tbuilt < cell_budget {
-                        tmodel, tcnt := build_tree_cell(w, tcov, tbov, n2t, float(tci % ncell) * cell_m, float(tci / ncell) * cell_m, cell_m, sl, tree_max)
+                        tmodel, tcnt := build_tree_cell(w, tcov, tbov, n2t, float(tci % ncell) * cell_m, float(tci / ncell) * cell_m, cell_m, sl, tree_max, zflags, tm_use_c, tm_use_b)
                         tbuilt = tbuilt + 1
                         if tcnt == 0 {
                             tcell_model[tci] = -1
@@ -1514,6 +1832,25 @@ func main() {
                     if tcell_model[tci] > 0 { DrawModel(tmodels[tcell_model[tci] - 1], v3(0.0, 0.0, 0.0), 1.0, col(255, 255, 255)) }
                 }
                 tcy = tcy + 1
+            }
+        }
+        tm_drawn = 0
+        if show_trees && tm_on {
+            zq2 := 0
+            for zq2 < zn {
+                zdx := zx[zq2] - px
+                zdz := zz[zq2] - pz
+                if zdx * fx + zdz * fz > 0.0 - 30.0 || zdx * zdx + zdz * zdz < 900.0 {
+                    zmi := tm_idx[zk[zq2]]
+                    zsc := zh[zq2] / tm_h[zmi]
+                    rlPushMatrix()
+                    rlTranslatef(zx[zq2], zy[zq2] - tm_min[zmi] * zsc, zz[zq2])
+                    rlRotatef(zr[zq2], 0.0, 1.0, 0.0)
+                    DrawModel(tmod[zmi], v3(0.0, 0.0, 0.0), zsc, col(255, 255, 255))
+                    rlPopMatrix()
+                    tm_drawn = tm_drawn + 1
+                }
+                zq2 = zq2 + 1
             }
         }
         cells_drawn = 0
@@ -1602,6 +1939,10 @@ func main() {
                 cy = cy + 1
             }
         }
+        fog_n = 0
+        if fog_den > 0.0 {
+            fog_n = fx_fog_and_sky(px, py, pz, fx, fy, fz, float(wx) / float(wy), far, fog_den, fog_c[0], fog_c[1], fog_c[2], sky_t[0], sky_t[1], sky_t[2], sky_h[0], sky_h[1], sky_h[2])
+        }
         EndMode3D()
         if use_rt {
             EndTextureMode()
@@ -1680,7 +2021,7 @@ func main() {
             pt := 0
             if show_props { pt = 1 }
             if stay_up { su = 1 }
-            write_file(statef, "{\"frame\":" + str(frame) + ",\"t\":" + str(GetTime()) + ",\"x\":" + str(px) + ",\"y\":" + str(pz) + ",\"alt\":" + str(py - gh) + ",\"yaw\":" + str(yaw) + ",\"pitch\":" + str(pitch) + ",\"speed\":" + str(speed) + ",\"names\":" + str(nm) + ",\"lots\":" + str(lt) + ",\"help\":" + str(hp) + ",\"stay_up\":" + str(su) + ",\"props\":" + str(pt) + ",\"props_drawn\":" + str(pdrawn) + ",\"cells\":" + str(cells_drawn) + ",\"far_blocks\":" + str(far_drawn) + "}")
+            write_file(statef, "{\"frame\":" + str(frame) + ",\"t\":" + str(GetTime()) + ",\"x\":" + str(px) + ",\"y\":" + str(pz) + ",\"alt\":" + str(py - gh) + ",\"yaw\":" + str(yaw) + ",\"pitch\":" + str(pitch) + ",\"speed\":" + str(speed) + ",\"names\":" + str(nm) + ",\"lots\":" + str(lt) + ",\"help\":" + str(hp) + ",\"stay_up\":" + str(su) + ",\"props\":" + str(pt) + ",\"props_drawn\":" + str(pdrawn) + ",\"cells\":" + str(cells_drawn) + ",\"far_blocks\":" + str(far_drawn) + ",\"tree_models_drawn\":" + str(tm_drawn) + ",\"fog_layers\":" + str(fog_n) + "}")
         }
         if dt > worst && frame > 5 { worst = dt }
         if frame > 5 { sum_dt = sum_dt + dt }
