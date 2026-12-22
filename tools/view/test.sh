@@ -92,8 +92,8 @@ print("ok   scene.json sets the distance, a preset overrides it, a flag override
 P
 VIEWER="$PWD/terroir-view"
 SAID=$(cd "$W" && xvfb-run -a -s "-screen 0 1280x720x24" "$VIEWER" "$W/w" --size 1280x720 --cam "$CAM" --preset close --shot "sc2.png" 2>&1 || true)
-echo "$SAID" | grep -q "not drawn by terroir-view: fx.sun$" && ! echo "$SAID" | grep -q "render_scale\|fog" || { echo "FAIL the viewer did not say exactly what it skipped:"; echo "[$SAID]" | head -8; exit 1; }
-echo "ok   the viewer says what it did not draw (fx.sun only: the fog it draws is not listed), and no longer lists render_scale"
+! echo "$SAID" | grep -q "fx.sun\|fx.rain\|render_scale\|fog" || { echo "FAIL the viewer lists something it draws as not drawn:"; echo "[$SAID]" | head -8; exit 1; }
+echo "ok   the viewer no longer lists fx.sun, fx.rain, fog or render_scale as not drawn"
 
 # beyond the range a prop still stands in as its bounding box (its lot is not drawn as a box): a world with the prop differs from one without it
 python3 - "$W/w" <<'P'
@@ -239,6 +239,30 @@ def shift(box):
 far_s, near_s = shift((500, 420, 800, 520)), shift((0, 640, 160, 720))
 assert far_s > near_s * 1.5 and near_s > 5, "fog does not grow with depth: far %d near %d" % (far_s, near_s)
 err = "".join(l for l in open(w + "/fx_fog.err") if l.startswith("scene.json:")).strip()
-assert err == "scene.json: not drawn by terroir-view: fx.sun, fx.rain, fx.emissive", err
+assert err == "scene.json: not drawn by terroir-view: fx.emissive", err
 print("ok   fx: fx.sky colours the sky (top %s), 12 fog layers blend land toward the fog colour (distance to it %d -> %d), the far hillside shifts %d against %d for the ground near the camera; stderr lists only fx.sun, fx.rain, fx.emissive" % (top, dist(nofog), dist(withfog), far_s, near_s))
+P
+
+# fx.sun tints what is drawn (dusk orange and dim, night dark and blue) and fx.rain draws streaks
+echo '{"format":"terroir-scene-0","fx":{"sky":{"top":[0.02,0.04,0.2],"horizon":[0.5,0.25,0.15]}}}' > "$W/f/scene.json"; fxview fx_flat
+echo '{"format":"terroir-scene-0","fx":{"sky":{"top":[0.02,0.04,0.2],"horizon":[0.5,0.25,0.15]},"sun":{"colour":[1,0.45,0.2],"energy":0.25}}}' > "$W/f/scene.json"; fxview fx_dusk
+echo '{"format":"terroir-scene-0","fx":{"sky":{"top":[0.02,0.04,0.2],"horizon":[0.5,0.25,0.15]},"sun":{"colour":[1,1,1],"energy":0}}}' > "$W/f/scene.json"; fxview fx_night
+echo '{"format":"terroir-scene-0","fx":{"sky":{"top":[0.02,0.04,0.2],"horizon":[0.5,0.25,0.15]},"rain":{"intensity":0.9}}}' > "$W/f/scene.json"; fxview fx_rain
+rm "$W/f/scene.json"
+python3 - "$W" <<'P'
+import sys
+from PIL import Image
+w = sys.argv[1]
+def im(n): return Image.open(w + "/" + n + ".png").convert("RGB")
+def mean(i, box): return i.crop(box).resize((1, 1), Image.BOX).getpixel((0, 0))
+ground = (0, 520, 1280, 720)
+flat, dusk, night = mean(im("fx_flat"), ground), mean(im("fx_dusk"), ground), mean(im("fx_night"), ground)
+lum = lambda c: 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]
+assert lum(dusk) < lum(flat) * 0.7 and dusk[0] / max(dusk[2], 1) > flat[0] / max(flat[2], 1) * 1.15, "dusk: %s against %s" % (dusk, flat)
+assert lum(night) < lum(flat) * 0.6 and night[2] / max(night[1], 1) > flat[2] / max(flat[1], 1) * 1.15, "night: %s against %s" % (night, flat)
+def streaks(n):
+    r = im(n).crop((0, 60, 1280, 380)); return sum(1 for p in r.convert("L").getdata() if p > 120)
+a, b = streaks("fx_flat"), streaks("fx_rain")
+assert b > a + 800, "rain streaks: %d light pixels with rain, %d without" % (b, a)
+print("ok   fx.sun tints the land (dusk %s and night %s against %s) and fx.rain draws streaks (%d light pixels in the sky against %d)" % (dusk, night, flat, b, a))
 P

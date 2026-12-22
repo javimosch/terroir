@@ -27,6 +27,7 @@ extern "raylib" {
     fn ClearBackground(Color)
     fn DrawRectangleGradientV(i32, i32, i32, i32, Color, Color)
     fn DrawRectangle(i32, i32, i32, i32, Color)
+    fn DrawLine(i32, i32, i32, i32, Color)
     fn BeginMode3D(Camera3D)
     fn LoadRenderTexture(i32, i32) RenderTexture2D
     fn UnloadRenderTexture(RenderTexture2D)
@@ -1185,8 +1186,6 @@ func main() {
     }
     if len(scene) > 0 {
         skipped := []string{}
-        if len(jstr(scene, ".fx.sun")) > 0 { skipped = append(skipped, "fx.sun") }
-        if len(jstr(scene, ".fx.rain")) > 0 { skipped = append(skipped, "fx.rain") }
         if jstr(scene, ".fx.emissive") == "true" { skipped = append(skipped, "fx.emissive") }
         if len(jstr(scene, ".presets." + preset + ".texture_max_px")) > 0 { skipped = append(skipped, "texture_max_px") }
         if len(skipped) > 0 { eprintln("scene.json: not drawn by terroir-view: " + join(skipped, ", ")) }
@@ -1207,6 +1206,27 @@ func main() {
         tq = tq + 1
     }
     if len(jstr(scene, ".fx.fog.density")) > 0 { fog_den = parse_float(jstr(scene, ".fx.fog.density")) }
+    // fx.sun: the light is baked into the colours (a hillshade from the north-west), so the sun's colour and energy tint what is drawn (dusk goes orange and dim, night dark and blue);
+    // its azimuth and elevation do not move the baked shadows. fx.rain: slanting streaks over the picture, as many as the intensity says
+    sun_r := 255
+    sun_g := 255
+    sun_b := 255
+    if len(jstr(scene, ".fx.sun.energy")) > 0 || len(jstr(scene, ".fx.sun.colour[0]")) > 0 {
+        se := 1.0
+        if len(jstr(scene, ".fx.sun.energy")) > 0 { se = parse_float(jstr(scene, ".fx.sun.energy")) }
+        if se > 0.02 {
+            sf := 0.3 + 0.7 * clampf(se, 0.0, 1.0)
+            sun_r = int(float(fx_chan(scene, ".fx.sun.colour", 0, 255)) * sf)
+            sun_g = int(float(fx_chan(scene, ".fx.sun.colour", 1, 255)) * sf)
+            sun_b = int(float(fx_chan(scene, ".fx.sun.colour", 2, 255)) * sf)
+        } else {
+            sun_r = 46
+            sun_g = 58
+            sun_b = 92
+        }
+    }
+    rain_i := 0.0
+    if len(jstr(scene, ".fx.rain.intensity")) > 0 { rain_i = clampf(parse_float(jstr(scene, ".fx.rain.intensity")), 0.0, 1.0) }
     if fog_den < 0.0 { fog_den = 0.0 }
     tq = 0
     for tq < 3 {
@@ -1730,7 +1750,7 @@ func main() {
             ex2 := ccx2 - px
             ez2 := ccz2 - pz
             // skip the chunks wholly behind the camera
-            if ex2 * fx + ez2 * fz > 0.0 - 1500.0 || sqrt(ex2 * ex2 + ez2 * ez2) < 1500.0 { DrawModel(models[q3], v3(0.0, 0.0, 0.0), 1.0, col(255, 255, 255)) }
+            if ex2 * fx + ez2 * fz > 0.0 - 1500.0 || sqrt(ex2 * ex2 + ez2 * ez2) < 1500.0 { DrawModel(models[q3], v3(0.0, 0.0, 0.0), 1.0, col(sun_r, sun_g, sun_b)) }
             q3 = q3 + 1
         }
         pdrawn = 0
@@ -1745,7 +1765,7 @@ func main() {
                         rlPushMatrix()
                         rlTranslatef(pf.places[pq].x, pgy, pf.places[pq].y)
                         rlRotatef(0.0 - pf.places[pq].yaw, 0.0, 1.0, 0.0)
-                        DrawModel(pmodels[pidx[pq]], v3(0.0, 0.0, 0.0), 1.0, col(255, 255, 255))
+                        DrawModel(pmodels[pidx[pq]], v3(0.0, 0.0, 0.0), 1.0, col(sun_r, sun_g, sun_b))
                         rlPopMatrix()
                         pdrawn = pdrawn + 1
                     } else if pdx * pdx + pdz * pdz < stand_range * stand_range {
@@ -1829,7 +1849,7 @@ func main() {
                             tcell_model[tci] = len(tmodels)
                         }
                     }
-                    if tcell_model[tci] > 0 { DrawModel(tmodels[tcell_model[tci] - 1], v3(0.0, 0.0, 0.0), 1.0, col(255, 255, 255)) }
+                    if tcell_model[tci] > 0 { DrawModel(tmodels[tcell_model[tci] - 1], v3(0.0, 0.0, 0.0), 1.0, col(sun_r, sun_g, sun_b)) }
                 }
                 tcy = tcy + 1
             }
@@ -1846,7 +1866,7 @@ func main() {
                     rlPushMatrix()
                     rlTranslatef(zx[zq2], zy[zq2] - tm_min[zmi] * zsc, zz[zq2])
                     rlRotatef(zr[zq2], 0.0, 1.0, 0.0)
-                    DrawModel(tmod[zmi], v3(0.0, 0.0, 0.0), zsc, col(255, 255, 255))
+                    DrawModel(tmod[zmi], v3(0.0, 0.0, 0.0), zsc, col(sun_r, sun_g, sun_b))
                     rlPopMatrix()
                     tm_drawn = tm_drawn + 1
                 }
@@ -1890,7 +1910,7 @@ func main() {
                             }
                         }
                         if cell_model[ci] > 0 {
-                            DrawModel(cmodels[cell_model[ci] - 1], v3(0.0, 0.0, 0.0), 1.0, col(255, 255, 255))
+                            DrawModel(cmodels[cell_model[ci] - 1], v3(0.0, 0.0, 0.0), 1.0, col(sun_r, sun_g, sun_b))
                             cells_drawn = cells_drawn + 1
                         }
                     } else {
@@ -1944,6 +1964,18 @@ func main() {
             fog_n = fx_fog_and_sky(px, py, pz, fx, fy, fz, float(wx) / float(wy), far, fog_den, fog_c[0], fog_c[1], fog_c[2], sky_t[0], sky_t[1], sky_t[2], sky_h[0], sky_h[1], sky_h[2])
         }
         EndMode3D()
+        if rain_i > 0.0 {
+            // streaks: positions from a hash of the frame, so they change every frame and need no state
+            rn := int(rain_i * 260.0)
+            rq := 0
+            for rq < rn {
+                rx := int(thash(frame, rq, 3) * float(wx))
+                ry := int(thash(frame, rq, 4) * float(wy))
+                rl := 12 + int(thash(frame, rq, 5) * 16.0)
+                DrawLine(rx, ry, rx - rl / 3, ry + rl, colt(205, 215, 235, 120))
+                rq = rq + 1
+            }
+        }
         if use_rt {
             EndTextureMode()
             DrawTexturePro(rt.texture, Rectangle{0.0, 0.0, float(rw), 0.0 - float(rh)}, Rectangle{0.0, 0.0, float(wx), float(wy)}, Vector2{0.0, 0.0}, 0.0, col(255, 255, 255))

@@ -40,7 +40,7 @@ Coordinates are the world's: metres, x east, y south, from the north-west corner
 | roads | polylines, width, class | `vectors/roads.json`, `bridges.json` | baked into the ground colour |
 | water | rivers (width, surface height), lakes, sea level | `rivers.json`, `layers/lakes`, `sea` | baked into the ground colour |
 | trees | where trees grow and what they look like | `layers/tree_*.u8.z`, models named here | procedural low-poly trees within `range_m`; `trees.models` glb files for the nearest ones (a cap of 120 within 160 m) |
-| fx | fog, sky, sun, rain, glow | this file | draws `sky.top`, `sky.horizon` and `fog` (colour, density); `sun`, `rain` and `emissive` are not drawn and are listed on stderr |
+| fx | fog, sky, sun, rain, glow | this file | draws `sky.top`, `sky.horizon`, `fog` (colour, density), `sun` (as a tint by colour and energy; the baked shading stays) and `rain` (as streaks); `emissive` is not drawn and is listed on stderr |
 | presets | named bundles of cost | this file | `--preset NAME` overrides the `lod` distances; `render_scale`, `texture_max_px`, `filter` are not read |
 
 ### props
