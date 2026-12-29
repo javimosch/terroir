@@ -255,6 +255,7 @@ ok "look of a missing world" '[ $(code look nothing) = 92 ]'
 ok "stats of a missing world" '[ $(code stats nothing) = 92 ]'
 ok "measure needs --n" '[ $(code measure nothing.f32) = 80 ]'
 ok "measure of a missing file" '[ $(code measure nothing.f32 --n 32) = 92 ]'
+ok "VERB --help prints that verb, exit 0" '"$B" gen --help | grep -q "^terroir gen " && "$B" gen --seed 3 -h | grep -q "^  --heights" && "$B" look --help | grep -q "^terroir look DIR" && ! "$B" look --help | grep -q "^terroir gen" && "$B" unpack --help | grep -q "^terroir pack" && "$B" update --help | grep -q update && ! "$B" nope --help >/dev/null'
 ok "guide and help-json are JSON" '"$B" guide | python3 -m json.tool >/dev/null && "$B" help-json | python3 -m json.tool >/dev/null && "$B" guide --human | grep -q "terroir gen"'
 ok "version is JSON" '"$B" version | python3 -c "import json,sys;assert json.load(sys.stdin)[\"tool\"]==\"terroir\""'
 python3 "$HERE/telemetry.py" "$B" || fail=1

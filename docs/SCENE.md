@@ -25,7 +25,7 @@ The manifest holds **what and where, and intent with numbers**. It never says ho
                "sun": { "azimuth": 155, "elevation": 20, "colour": [1.0, 0.68, 0.42], "energy": 1.3 },
                "rain": { "intensity": 0.3 },
                "emissive": true },
-  "presets": { "full": {}, "balanced": { "render_scale": 0.5 }, "pixel": { "render_scale": 0.33, "texture_max_px": 128, "filter": "nearest" } }
+  "presets": { "full": {}, "balanced": { "render_scale": 0.5 }, "pixel": { "render_scale": 0.25, "texture_max_px": 128, "filter": "nearest" } }
 }
 ```
 
@@ -59,6 +59,8 @@ Colours are linear RGB, 0 to 1. **Intent only:** `fog` is a colour and a density
 
 ### presets
 A preset overrides cost, never content: `render_scale` (fraction of the window the 3D view is drawn at, stretched up), `texture_max_px`, `filter` (`linear` or `nearest`), and any of the `lod` distances. The three names `full`, `balanced` and `pixel` are reserved.
+
+The presets in `scene.json` are defaults: the file belongs to the world and is written again when the world is rebuilt. A reader that lays another composition file over the world (a [decor](https://github.com/javimosch/decor) plan, say) lets that file's preset keys win, key by key, and falls back to `scene.json` for the keys it does not name.
 
 ## What a reader must do
 1. Read `world.json` and the layers it needs; ignore a layer it does not understand.
